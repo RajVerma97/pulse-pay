@@ -16,6 +16,7 @@ type Config struct {
 
 type ServerConfig struct {
 	Port string
+	ShutdownTimeout time.Duration
 }
 
 type DatabaseConfig struct {
@@ -40,6 +41,7 @@ func Load() Config {
 	return Config{
 		Server: ServerConfig{
 			Port: helpers.GetEnv("PORT", "8080"),
+			ShutdownTimeout: helpers.GetEnv("SERVER_SHUTDOWN_TIMEOUT", 8*time.Second),
 		},
 		Database: DatabaseConfig{
 			Host:     helpers.GetEnv("DB_HOST", "postgres"),
