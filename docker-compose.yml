@@ -1,0 +1,100 @@
+services:
+  api:
+    container_name: api
+    build: ./backend
+    environment:
+      - PORT=${PORT:-8080}
+      - DB_HOST=${DB_HOST:-postgres}
+      - DB_PORT=${DB_PORT:-5432}
+      - DB_USER=${DB_USER:-postgres}
+      - DB_PASSWORD=${DB_PASSWORD:-postgres}
+      - DB_NAME=${DB_NAME:-pulsepay}
+      - DB_SSLMODE=${DB_SSLMODE:-disable}
+      - DB_MAX_CONNS=${DB_MAX_CONNS:-10}
+      - DB_TIMEOUT=${DB_TIMEOUT:-5s}
+      - REDIS_ADDR=redis:6379
+    ports:
+      - "${PORT:-8080}:${PORT:-8080}"
+    mem_limit: 256m
+    cpus: 0.5
+    networks:
+      - go-project-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  worker:
+    container_name: worker
+    build: ./backend
+    command: ["/app/worker"]
+    environment:
+      - DB_HOST=${DB_HOST:-postgres}
+      - DB_PORT=${DB_PORT:-5432}
+      - DB_USER=${DB_USER:-postgres}
+      - DB_PASSWORD=${DB_PASSWORD:-postgres}
+      - DB_NAME=${DB_NAME:-pulsepay}
+      - DB_SSLMODE=${DB_SSLMODE:-disable}
+      - DB_MAX_CONNS=${DB_MAX_CONNS:-10}
+      - DB_TIMEOUT=${DB_TIMEOUT:-5s}
+      - REDIS_ADDR=redis:6379
+    mem_limit: 256m
+    cpus: 0.5
+    networks:
+      - go-project-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:15-alpine
+    container_name: infra-postgres
+    command: ["postgres", "-c", "max_connections=25"]
+    mem_limit: 512m
+    ports:
+      - "54322:5432"
+    environment:
+      - POSTGRES_USER=${DB_USER:-postgres}
+      - POSTGRES_PASSWORD=${DB_PASSWORD:-postgres}
+      - POSTGRES_DB=${DB_NAME:-pulsepay}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      - go-project-network
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "${DB_USER:-postgres}", "-d", "${DB_NAME:-pulsepay}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: infra-redis
+    command: ["redis-server", "--save", "60", "1", "--loglevel", "warning"]
+    mem_limit: 128m
+    ports:
+      - "63799:6379"
+    volumes:
+      - redis-data:/data
+    networks:
+      - go-project-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+networks:
+  go-project-network:
+    driver: bridge
+
+volumes:
+  postgres-data:
+  redis-data:
