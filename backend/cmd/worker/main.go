@@ -1,8 +1,17 @@
-package worker
+package main
 
-import "fmt"
+import (
+	"context"
+	"log"
+	"os/signal"
+	"syscall"
+)
 
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
 
-func main(){
-	fmt.Println("worker started")
+	log.Println("worker started")
+	<-ctx.Done()
+	log.Println("worker stopping")
 }

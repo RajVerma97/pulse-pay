@@ -12,5 +12,5 @@ func (a *App) initDB(ctx context.Context) error {
 		return err
 	}
 	a.DB = pool
-	return nil
+	return db.Migrate(ctx, pool)
 }
