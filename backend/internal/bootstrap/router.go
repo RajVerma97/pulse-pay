@@ -18,7 +18,8 @@ func (a *App) Router() *gin.Engine {
 
 	router := gin.New()
 	router.Use(gin.Recovery(), requestLogger())
-	router.GET("/health", a.health)
+
+	a.registerRoutes(router)
 	return router
 }
 
