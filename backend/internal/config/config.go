@@ -12,10 +12,11 @@ type Config struct {
 	Server   ServerConfig
 	Database DatabaseConfig
 	Redis    RedisConfig
+	Logger   LoggerConfig
 }
 
 type ServerConfig struct {
-	Port string
+	Port            string
 	ShutdownTimeout time.Duration
 }
 
@@ -37,10 +38,15 @@ type RedisConfig struct {
 	CacheTTL time.Duration
 }
 
+type LoggerConfig struct {
+	LogLevel string
+	Format   string
+}
+
 func Load() Config {
 	return Config{
 		Server: ServerConfig{
-			Port: helpers.GetEnv("PORT", "8080"),
+			Port:            helpers.GetEnv("PORT", "8080"),
 			ShutdownTimeout: helpers.GetEnv("SERVER_SHUTDOWN_TIMEOUT", 8*time.Second),
 		},
 		Database: DatabaseConfig{
@@ -58,6 +64,10 @@ func Load() Config {
 			Port:     helpers.GetEnv("REDIS_PORT", "6379"),
 			DB:       helpers.GetEnv("REDIS_DB", 0),
 			CacheTTL: helpers.GetEnv("CACHE_TTL", 10*time.Second),
+		},
+		Logger: LoggerConfig{
+			LogLevel: helpers.GetEnv("LOG_LEVEL", "info"),
+			Format:   helpers.GetEnv("LOG_FORMAT", "json"),
 		},
 	}
 }
