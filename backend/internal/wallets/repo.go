@@ -9,19 +9,46 @@ import (
 type Repo struct{}
 
 // LockBalances locks both accounts in ID order to avoid deadlocks
+// LockBalances reads and locks the sender's and receiver's accounts.
+//
+// Why it's needed:
+// The service checks the balance before debiting it. Nothing must change
+// that balance between the check and the debit.
+//
+// Problems it solves:
+//  1. Double spend: two requests read the same balance (100), both pass the
+//     check for 80, and both try to spend it. With the lock, the second one
+//     waits and then sees 20.
+//  2. Deadlock: A->B locks A and B->A locks B, then each waits for the other.
+//     Locking in ID order makes both lock A first.
+//
+// The locks are held until tx is committed or rolled back.
 func (Repo) LockBalances(ctx context.Context, tx pgx.Tx, a, b string) (map[string]int64, error) {
+	// Step 1: select both accounts.
+	// ORDER BY id  = same lock order for every transfer (prevents deadlock).
+	// FOR UPDATE   = lock the rows (prevents double spend).
 	rows, err := tx.Query(ctx, `SELECT id, balance_cents FROM accounts
 		WHERE id IN ($1, $2) ORDER BY id FOR UPDATE`, a, b)
 	if err != nil {
 		return nil, err
 	}
+
+	// Step 2: temporary variables, overwritten on every row.
 	var id string
 	var balance int64
+
+	// Step 3: the map keeps every row, so the caller can look up by account ID.
 	balances := map[string]int64{}
+
+	// Step 4: for each row, copy the columns into id and balance, then save them.
+	// ForEachRow also closes rows, freeing the connection for the next query.
 	_, err = pgx.ForEachRow(rows, []any{&id, &balance}, func() error {
 		balances[id] = balance
 		return nil
 	})
+
+	// Step 5: return the balances. The caller must check err first, and
+	// check that both accounts were found (len == 2).
 	return balances, err
 }
 
