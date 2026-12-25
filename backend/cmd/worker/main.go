@@ -11,6 +11,7 @@ import (
 	"github.com/RajVerma97/pulse-pay/internal/logger"
 	"github.com/RajVerma97/pulse-pay/internal/payouts/ingest"
 	"github.com/RajVerma97/pulse-pay/internal/payouts/settle"
+	"github.com/RajVerma97/pulse-pay/internal/webhooks"
 )
 
 func main() {
@@ -26,10 +27,14 @@ func main() {
 
 	logger.Info("starting worker")
 	var wg sync.WaitGroup
-	wg.Add(1)
+	wg.Add(2)
 	go func() {
 		defer wg.Done()
 		settle.NewSettler(app.DB).Run(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		webhooks.NewSender(app.DB).Run(ctx)
 	}()
 	ingest.NewProcessor(app.DB).Run(ctx)
 	wg.Wait()
