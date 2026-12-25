@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"github.com/RajVerma97/pulse-pay/internal/analytics"
 	"github.com/RajVerma97/pulse-pay/internal/payouts"
 	"github.com/RajVerma97/pulse-pay/internal/wallets"
 	"github.com/RajVerma97/pulse-pay/internal/webhooks"
@@ -14,4 +15,5 @@ func (a *App) registerRoutes(router *gin.Engine) {
 	wallets.RegisterRoutes(router, handlers.Wallet)
 	payouts.RegisterRoutes(router, handlers.Payout)
 	webhooks.RegisterRoutes(router, handlers.Webhook, &webhooks.Mock{})
+	analytics.RegisterRoutes(router,handlers.Analytics)
 }
