@@ -4,11 +4,13 @@ import (
 	"context"
 	"log"
 	"os/signal"
+	"sync"
 	"syscall"
 
 	"github.com/RajVerma97/pulse-pay/internal/bootstrap"
 	"github.com/RajVerma97/pulse-pay/internal/logger"
-	"github.com/RajVerma97/pulse-pay/internal/payouts"
+	"github.com/RajVerma97/pulse-pay/internal/payouts/ingest"
+	"github.com/RajVerma97/pulse-pay/internal/payouts/settle"
 )
 
 func main() {
@@ -23,6 +25,13 @@ func main() {
 	defer stop()
 
 	logger.Info("starting worker")
-	payouts.NewProcessor(app.DB).Run(ctx) // blocks until ctx is cancelled
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		settle.NewSettler(app.DB).Run(ctx)
+	}()
+	ingest.NewProcessor(app.DB).Run(ctx)
+	wg.Wait()
 	logger.Info("worker stopped")
 }

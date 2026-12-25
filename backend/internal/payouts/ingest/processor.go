@@ -1,4 +1,4 @@
-package payouts
+package ingest
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/RajVerma97/pulse-pay/internal/payouts"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -56,17 +57,17 @@ func (p *Processor) ingestNext(ctx context.Context) error {
 	f, r, err := openCSV(job.Path)
 	if err != nil {
 		log.Printf("batch %d: %v", job.ID, err)
-		return p.repo.SetStatus(ctx, p.db, job.ID, BatchFailed)
+		return p.repo.SetStatus(ctx, p.db, job.ID, payouts.BatchFailed)
 	}
 	defer f.Close()
 
-	if err := p.repo.SetStatus(ctx, p.db, job.ID, BatchIngesting); err != nil {
+	if err := p.repo.SetStatus(ctx, p.db, job.ID, payouts.BatchIngesting); err != nil {
 		return err
 	}
 	if err := p.readRows(ctx, job, r); err != nil {
 		return err
 	}
-	return p.repo.SetStatus(ctx, p.db, job.ID, BatchCompleted)
+	return p.repo.SetStatus(ctx, p.db, job.ID, payouts.BatchCompleted)
 }
 
 func openCSV(path string) (*os.File, *csv.Reader, error) {
