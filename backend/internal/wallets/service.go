@@ -68,3 +68,7 @@ func (s *Service) Transfer(ctx context.Context, key, from, to string, amount int
 	}
 	return id, tx.Commit(ctx)
 }
+
+func (s *Service) TotalBalance(ctx context.Context) (int64, error) {
+	return s.repo.TotalBalance(ctx, s.db)
+}

@@ -42,3 +42,12 @@ func (h *Handler) CreateTransfer(c *gin.Context) {
 
 	httpx.SuccessResponse(c, http.StatusCreated, transferResponse{ID: id})
 }
+
+func (h *Handler) TotalBalance(c *gin.Context) {
+	total, err := h.service.TotalBalance(c.Request.Context())
+	if err != nil {
+		httpx.FailureResponse(c, err)
+		return
+	}
+	httpx.SuccessResponse(c, http.StatusOK, gin.H{"total_balance_cents": total})
+}

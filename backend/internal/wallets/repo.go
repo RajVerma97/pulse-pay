@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type Repo struct{}
@@ -81,4 +82,9 @@ func (Repo) InsertTransfer(ctx context.Context, tx pgx.Tx, from, to string, amou
 	err := tx.QueryRow(ctx, `INSERT INTO transfers (from_account, to_account, amount_cents)
 		VALUES ($1, $2, $3) RETURNING id`, from, to, amount).Scan(&id)
 	return id, err
+}
+
+func (Repo) TotalBalance(ctx context.Context, db *pgxpool.Pool) (total int64, err error) {
+	err = db.QueryRow(ctx, `SELECT COALESCE(SUM(balance_cents), 0)::bigint FROM accounts`).Scan(&total)
+	return total, err
 }

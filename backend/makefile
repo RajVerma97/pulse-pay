@@ -11,7 +11,9 @@ DB_HOST_PORT ?= localhost:54322
 DB_URL = postgres://$(strip $(DB_USER)):$(strip $(DB_PASSWORD))@$(DB_HOST_PORT)/$(strip $(DB_NAME))?sslmode=$(strip $(DB_SSLMODE))
 GOOSE  = goose -dir migrations postgres "$(DB_URL)"
 
-.PHONY: migrate-up migrate-down migrate-status migrate-new
+CSV_OUT ?= ../payouts.csv
+
+.PHONY: migrate-up migrate-down migrate-status migrate-new generate-csv
 
 migrate-up:
 	$(GOOSE) up
@@ -24,3 +26,6 @@ migrate-status:
 
 migrate-new:
 	goose -dir migrations create $(name) sql
+
+generate-csv:
+	go run ./cmd/generate-payouts > $(CSV_OUT)
