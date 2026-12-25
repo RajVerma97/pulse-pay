@@ -52,6 +52,24 @@ func (Repo) LockBalances(ctx context.Context, tx pgx.Tx, a, b string) (map[strin
 	return balances, err
 }
 
+// LockAccounts locks accounts in ID order, the same order transfers use.
+// NO KEY UPDATE doesn't block the foreign key checks made during ingestion.
+func (Repo) LockAccounts(ctx context.Context, tx pgx.Tx, ids ...string) (map[string]int64, error) {
+	rows, err := tx.Query(ctx, `SELECT id, balance_cents FROM accounts
+		WHERE id = ANY($1) ORDER BY id FOR NO KEY UPDATE`, ids)
+	if err != nil {
+		return nil, err
+	}
+	var id string
+	var balance int64
+	balances := map[string]int64{}
+	_, err = pgx.ForEachRow(rows, []any{&id, &balance}, func() error {
+		balances[id] = balance
+		return nil
+	})
+	return balances, err
+}
+
 func (Repo) AddBalance(ctx context.Context, tx pgx.Tx, id string, delta int64) error {
 	_, err := tx.Exec(ctx,
 		`UPDATE accounts SET balance_cents = balance_cents + $1 WHERE id = $2`, delta, id)
