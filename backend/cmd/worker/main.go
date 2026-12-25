@@ -16,6 +16,7 @@ import (
 	"github.com/RajVerma97/pulse-pay/internal/payouts/ingest"
 	"github.com/RajVerma97/pulse-pay/internal/payouts/settle"
 	"github.com/RajVerma97/pulse-pay/internal/webhooks"
+	"go.uber.org/zap"
 )
 
 func main() {
@@ -39,7 +40,7 @@ func main() {
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	go func() {
-		logger.Info("starting worker metrics server on :" + app.Config.Server.WorkerMetricsPort)
+		logger.Info("starting worker metrics server", zap.String("port", app.Config.Server.WorkerMetricsPort))
 		if err := metricsSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("worker metrics server failed", err)
 		}

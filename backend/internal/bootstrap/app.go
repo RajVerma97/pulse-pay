@@ -17,12 +17,12 @@ type App struct {
 }
 
 func New(ctx context.Context) (*App, error) {
-	if err := initLogger(); err != nil {
-		return nil, fmt.Errorf("init logger: %w", err)
-	}
-
 	app := &App{}
 	app.initConfig()
+
+	if err := initLogger(app.Config); err != nil {
+		return nil, fmt.Errorf("init logger: %w", err)
+	}
 
 	if err := app.initDB(ctx); err != nil {
 		return nil, fmt.Errorf("init database: %w", err)

@@ -3,16 +3,19 @@ package config
 import (
 	"net"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/RajVerma97/pulse-pay/internal/helpers"
+	"github.com/RajVerma97/pulse-pay/internal/logger"
 )
 
 type Config struct {
-	Server   ServerConfig
-	Database DatabaseConfig
-	Redis    RedisConfig
-	Logger   LoggerConfig
+	Environment string
+	Server      ServerConfig
+	Database    DatabaseConfig
+	Redis       RedisConfig
+	Logger      LoggerConfig
 }
 
 type ServerConfig struct {
@@ -20,6 +23,7 @@ type ServerConfig struct {
 	ShutdownTimeout   time.Duration
 	UploadDir         string
 	WorkerMetricsPort string
+	AllowedOrigins    []string
 }
 
 type DatabaseConfig struct {
@@ -47,11 +51,13 @@ type LoggerConfig struct {
 
 func Load() Config {
 	return Config{
+		Environment: helpers.GetEnv("APP_ENV", logger.EnvProduction),
 		Server: ServerConfig{
 			Port:              helpers.GetEnv("PORT", "8080"),
 			ShutdownTimeout:   helpers.GetEnv("SERVER_SHUTDOWN_TIMEOUT", 8*time.Second),
 			UploadDir:         helpers.GetEnv("UPLOAD_DIR", "/data/uploads"),
 			WorkerMetricsPort: helpers.GetEnv("WORKER_METRICS_PORT", "9090"),
+			AllowedOrigins:    splitList(helpers.GetEnv("CORS_ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:5173")),
 		},
 		Database: DatabaseConfig{
 			Host:     helpers.GetEnv("DB_HOST", "postgres"),
@@ -70,10 +76,20 @@ func Load() Config {
 			CacheTTL: helpers.GetEnv("CACHE_TTL", 10*time.Second),
 		},
 		Logger: LoggerConfig{
-			LogLevel: helpers.GetEnv("LOG_LEVEL", "info"),
-			Format:   helpers.GetEnv("LOG_FORMAT", "json"),
+			LogLevel: helpers.GetEnv("LOG_LEVEL", logger.LevelInfo),
+			Format:   helpers.GetEnv("LOG_FORMAT", logger.FormatJSON),
 		},
 	}
+}
+
+func splitList(value string) []string {
+	var out []string
+	for _, item := range strings.Split(value, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 func (d DatabaseConfig) URL() string {
