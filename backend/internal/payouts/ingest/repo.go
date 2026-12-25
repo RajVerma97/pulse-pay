@@ -34,18 +34,25 @@ func (Repo) SetStatus(ctx context.Context, db *pgxpool.Pool, id int64, status pa
 	return err
 }
 
-// QueuePayout lets only a newer row change a payout, and only before it is paid.
+// QueuePayout saves a row. A brand new payout also gets a CREATED event.
 func (Repo) QueuePayout(b *pgx.Batch, job Job, r Row) {
-	b.Queue(`INSERT INTO payouts (tenant_id, batch_id, external_ref,
-			recipient_account_id, amount_cents, source_updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6)
-		ON CONFLICT (tenant_id, external_ref) DO UPDATE SET
-			batch_id = EXCLUDED.batch_id,
-			recipient_account_id = EXCLUDED.recipient_account_id,
-			amount_cents = EXCLUDED.amount_cents,
-			source_updated_at = EXCLUDED.source_updated_at
-		WHERE payouts.status = $7
-			AND EXCLUDED.source_updated_at > payouts.source_updated_at`,
+	b.Queue(`WITH saved AS (
+			INSERT INTO payouts (tenant_id, batch_id, external_ref,
+				recipient_account_id, amount_cents, source_updated_at)
+			VALUES ($1, $2, $3, $4, $5, $6)
+			ON CONFLICT (tenant_id, external_ref) DO UPDATE SET
+				batch_id = EXCLUDED.batch_id,
+				recipient_account_id = EXCLUDED.recipient_account_id,
+				amount_cents = EXCLUDED.amount_cents,
+				source_updated_at = EXCLUDED.source_updated_at
+			WHERE payouts.status = $7
+				AND EXCLUDED.source_updated_at > payouts.source_updated_at
+			RETURNING id, tenant_id, external_ref, (xmax = 0) AS inserted
+		)
+		INSERT INTO webhook_events (tenant_id, payout_id, payload)
+		SELECT tenant_id, id, jsonb_build_object('payout_id', id,
+			'external_ref', external_ref, 'status', $7::text, 'reason', '')
+		FROM saved WHERE inserted`,
 		job.Tenant, job.ID, r.ExternalRef, r.Recipient, r.Amount, r.UpdatedAt, payouts.PayoutCreated)
 }
 

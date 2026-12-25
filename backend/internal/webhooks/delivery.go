@@ -74,7 +74,6 @@ func (s *Sender) sendBatch(ctx context.Context, ep Endpoint) {
 	}
 	wg.Wait()
 }
-
 func (s *Sender) deliver(ctx context.Context, ep Endpoint, e Event) {
 	start := time.Now()
 	err := s.post(ctx, ep, e)
@@ -82,13 +81,13 @@ func (s *Sender) deliver(ctx context.Context, ep Endpoint, e Event) {
 		return // shutting down: leave it pending
 	}
 
-	status, lastError, delay := "DELIVERED", "", time.Duration(0)
+	status, lastError, delay := StatusDelivered, "", time.Duration(0)
 	attempts := e.Attempts + 1
 	if err != nil {
-		status, lastError = "PENDING", err.Error()
+		status, lastError = StatusPending, err.Error()
 		delay = time.Second << attempts // 2s, 4s, 8s, 16s
 		if attempts >= maxAttempts {
-			status = "FAILED"
+			status = StatusFailed
 		}
 	}
 	if err := s.repo.SaveResult(ctx, s.db, e.ID, status, attempts, delay,
