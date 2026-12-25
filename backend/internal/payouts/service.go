@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 
 	"github.com/RajVerma97/pulse-pay/internal/idempotency"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -46,4 +47,17 @@ func (s *Service) CreateBatch(ctx context.Context, tenantID, key, fileHash, path
 		return res, false, err
 	}
 	return res, true, tx.Commit(ctx)
+}
+
+func (s *Service) GetBatch(ctx context.Context, tenant string, id int64) (BatchProgress, error) {
+	return s.repo.GetBatch(ctx, s.db, tenant, id)
+}
+
+func (s *Service) BatchErrors(ctx context.Context, id int64) (pgx.Rows, error) {
+	return s.repo.BatchErrors(ctx, s.db, id)
+}
+
+
+func (s *Service) ListPayouts(ctx context.Context, tenant string, after int64, limit int) ([]PayoutItem, error) {
+	return s.repo.ListPayouts(ctx, s.db, tenant, after, limit)
 }
