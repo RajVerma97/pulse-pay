@@ -56,11 +56,7 @@ func (h *Handler) Replay(c *gin.Context) {
 		httpx.FailureResponse(c, ErrEventNotFound)
 		return
 	}
-	found, err := h.repo.Replay(c.Request.Context(), h.db, c.Param("id"), id)
-	if err == nil && !found {
-		err = ErrEventNotFound
-	}
-	if err != nil {
+	if err := h.repo.Replay(c.Request.Context(), h.db, c.Param("id"), id); err != nil {
 		httpx.FailureResponse(c, err)
 		return
 	}

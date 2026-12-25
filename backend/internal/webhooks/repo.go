@@ -3,6 +3,7 @@ package webhooks
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -73,15 +74,42 @@ func (Repo) List(ctx context.Context, db *pgxpool.Pool, tenant, status string, a
 
 // Replay queues a failed event again, unless a newer event for the same
 // payout has since superseded it.
-func (Repo) Replay(ctx context.Context, db *pgxpool.Pool, tenant string, id int64) (bool, error) {
+func (Repo) Replay(ctx context.Context, db *pgxpool.Pool, tenant string, id int64) error {
 	tag, err := db.Exec(ctx, `UPDATE webhook_events e
-		SET status = $1, attempts = 0, next_attempt_at = now(), last_error = ''
+		SET status = $1, attempts = 0, next_attempt_at = now(), last_error = '', latency_ms = NULL
 		WHERE e.id = $2 AND e.tenant_id = $3 AND e.status = $4`+latestClause,
 		StatusPending, id, tenant, StatusFailed)
 	if err != nil {
-		return false, fmt.Errorf("replay webhook event %d: %w", id, err)
+		return fmt.Errorf("replay webhook event %d: %w", id, err)
 	}
-	return tag.RowsAffected() == 1, nil
+	if tag.RowsAffected() == 1 {
+		return nil
+	}
+
+	// The update was a no-op: explain why without treating a real event as
+	// missing.
+	var status Status
+	var superseded bool
+	err = db.QueryRow(ctx, `SELECT e.status,
+		EXISTS (
+			SELECT 1 FROM webhook_events newer
+			WHERE newer.payout_id = e.payout_id AND newer.id > e.id
+		)
+		FROM webhook_events e
+		WHERE e.id = $1 AND e.tenant_id = $2`, id, tenant).Scan(&status, &superseded)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrEventNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("inspect webhook event %d: %w", id, err)
+	}
+	if status != StatusFailed {
+		return ErrEventNotFailed
+	}
+	if superseded {
+		return ErrEventSuperseded
+	}
+	return ErrEventNotFound
 }
 
 // DueEndpoints returns tenants that have something to send now.

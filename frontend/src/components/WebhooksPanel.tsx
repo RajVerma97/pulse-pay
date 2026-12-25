@@ -160,6 +160,16 @@ export function WebhooksPanel({
     return base
   }, [latestEvents, filteredLatest, filter])
 
+  const latestByPayout = useMemo(() => {
+    const map = new Map<number, number>()
+    for (const event of [...latestEvents, ...pageEvents]) {
+      const payoutId = event.payload?.payout_id
+      if (typeof payoutId !== 'number') continue
+      map.set(payoutId, Math.max(map.get(payoutId) ?? 0, event.id))
+    }
+    return map
+  }, [latestEvents, pageEvents])
+
   const visible = pageEvents
   const hasMore = pageEvents.length === limit
 
@@ -285,7 +295,8 @@ export function WebhooksPanel({
         </div>
         <p className="hint card-hint">
           Current selection: {TENANTS.map((t) => `${t.name} = ${MOCK_MODE_LABELS[mockModes[t.id]]}`).join(' · ')}.
-          Mode state lives in API memory and resets if the API restarts.
+          Mode state lives in API memory, resets if the API restarts, and is resynced
+          every 10s.
         </p>
       </div>
 
@@ -297,7 +308,7 @@ export function WebhooksPanel({
               Newest-first events for <strong>{tenantName(tenant)}</strong>, filtered
               server-side by status and paged with keyset cursors. Each payout produces
               a <code>CREATED</code> event followed by <code>SETTLED</code> or{' '}
-              <code>FAILED</code>.
+              <code>FAILED</code>; only the latest event per payout can be replayed.
             </p>
           </div>
           <div className="card-actions">
@@ -432,7 +443,13 @@ export function WebhooksPanel({
                   const eventType = payload.status ?? 'EVENT'
                   const reason =
                     typeof payload.reason === 'string' ? payload.reason : ''
+                  const payoutId =
+                    typeof payload.payout_id === 'number' ? payload.payout_id : null
                   const isReplaying = replaying.has(event.id)
+                  const isSuperseded =
+                    event.status === 'FAILED' &&
+                    payoutId !== null &&
+                    event.id < (latestByPayout.get(payoutId) ?? 0)
                   return (
                     <tr key={event.id}>
                       <td>
@@ -478,19 +495,28 @@ export function WebhooksPanel({
                       </td>
                       <td className="align-right">
                         {event.status === 'FAILED' ? (
-                          <button
-                            type="button"
-                            className="btn btn--secondary btn--sm"
-                            onClick={() => void handleReplay(event)}
-                            disabled={isReplaying}
-                          >
-                            {isReplaying ? (
-                              <Spinner size={12} />
-                            ) : (
-                              <RotateCcw size={13} />
-                            )}
-                            Replay
-                          </button>
+                          isSuperseded ? (
+                            <span
+                              title="A newer event exists for this payout; replay the latest event instead"
+                            >
+                              <Badge tone="neutral">Superseded</Badge>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn btn--secondary btn--sm"
+                              onClick={() => void handleReplay(event)}
+                              disabled={isReplaying}
+                              title="Replay failed event"
+                            >
+                              {isReplaying ? (
+                                <Spinner size={12} />
+                              ) : (
+                                <RotateCcw size={13} />
+                              )}
+                              Replay
+                            </button>
+                          )
                         ) : (
                           <span className="muted">—</span>
                         )}

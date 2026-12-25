@@ -107,6 +107,10 @@ export function replayWebhookEvent(tenant: TenantId, eventId: number): Promise<{
   })
 }
 
+export function getMockMode(tenant: TenantId): Promise<{ mode: MockMode }> {
+  return request<{ mode: MockMode }>(`/mock-webhook/${tenant}/mode`, { cache: 'no-store' })
+}
+
 export function setMockMode(tenant: TenantId, mode: MockMode): Promise<{ mode: MockMode }> {
   return request<{ mode: MockMode }>(`/mock-webhook/${tenant}/mode`, {
     method: 'PUT',

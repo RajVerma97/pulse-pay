@@ -12,19 +12,40 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+const (
+	mockModeOK    = "ok"
+	mockModeError = "error"
+	mockModeDelay = "delay"
+)
+
 type Mock struct {
 	modes     sync.Map // tenant -> mode
 	mu        sync.Mutex
 	lastEvent map[int64]int64 // payout_id -> highest delivered event id
 }
 
+func validMockMode(mode string) bool {
+	return mode == mockModeOK || mode == mockModeError || mode == mockModeDelay
+}
+
+func (m *Mock) mode(tenant string) string {
+	value, ok := m.modes.Load(tenant)
+	if !ok {
+		return mockModeOK
+	}
+	mode, ok := value.(string)
+	if !ok || !validMockMode(mode) {
+		return mockModeOK
+	}
+	return mode
+}
+
 func (m *Mock) Receive(c *gin.Context) {
-	mode, _ := m.modes.Load(c.Param("tenantId"))
-	switch mode {
-	case "error":
+	switch m.mode(c.Param("tenantId")) {
+	case mockModeError:
 		c.Status(http.StatusInternalServerError)
 		return
-	case "delay":
+	case mockModeDelay:
 		select {
 		case <-time.After(10 * time.Second):
 		case <-c.Request.Context().Done():
@@ -63,12 +84,15 @@ func (m *Mock) record(payoutID, eventID int64) bool {
 	return false
 }
 
+func (m *Mock) GetMode(c *gin.Context) {
+	httpx.SuccessResponse(c, http.StatusOK, gin.H{"mode": m.mode(c.Param("tenantId"))})
+}
+
 func (m *Mock) SetMode(c *gin.Context) {
 	var req struct {
 		Mode string `json:"mode"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil ||
-		(req.Mode != "ok" && req.Mode != "error" && req.Mode != "delay") {
+	if err := c.ShouldBindJSON(&req); err != nil || !validMockMode(req.Mode) {
 		httpx.FailureResponse(c, ErrInvalidMode)
 		return
 	}

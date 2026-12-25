@@ -10,7 +10,7 @@ import {
   WifiOff,
   Zap,
 } from 'lucide-react'
-import { getAnalytics, getTotalBalance, setMockMode } from './api'
+import { getAnalytics, getMockMode, getTotalBalance, setMockMode } from './api'
 import { cx, formatClock, formatMoney } from './format'
 import type { AnalyticsSummary, MockMode, TenantId } from './types'
 import {
@@ -126,6 +126,27 @@ export default function App() {
     shopkart: 'ok',
   })
   const [modeSaving, setModeSaving] = useState<Partial<Record<TenantId, boolean>>>({})
+  const modeSyncReq = useRef(0)
+
+  const refreshMockModes = useCallback(async () => {
+    const req = ++modeSyncReq.current
+    const results = await Promise.allSettled(TENANTS.map((t) => getMockMode(t.id)))
+    if (req !== modeSyncReq.current) return
+    const next: Partial<Record<TenantId, MockMode>> = {}
+    results.forEach((result, index) => {
+      if (result.status === 'fulfilled') next[TENANTS[index].id] = result.value.mode
+    })
+    if (Object.keys(next).length === 0) return
+    setMockModes((prev) => ({ ...prev, ...next }))
+  }, [])
+
+  useEffect(() => {
+    void refreshMockModes()
+    const id = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void refreshMockModes()
+    }, 10_000)
+    return () => window.clearInterval(id)
+  }, [refreshMockModes])
 
   const updateMockMode = useCallback(
     async (
@@ -133,9 +154,11 @@ export default function App() {
       mode: MockMode,
       options?: { silent?: boolean },
     ): Promise<void> => {
+      modeSyncReq.current++
       setModeSaving((prev) => ({ ...prev, [target]: true }))
       try {
         await setMockMode(target, mode)
+        modeSyncReq.current++
         setMockModes((prev) => ({ ...prev, [target]: mode }))
         if (!options?.silent) {
           pushToast(
