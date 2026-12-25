@@ -1,0 +1,160 @@
+# PulsePay
+
+Multi-tenant bulk payout and webhook platform: a Go API + worker, PostgreSQL,
+Redis, and a React operations console — all started with a single
+`docker compose up --build`.
+
+For backend design decisions, failure behaviour and scaling notes, see
+[`architecture.md`](./architecture.md).
+
+## Quick start
+
+```bash
+docker compose up --build
+```
+
+| Service | URL / port | Purpose |
+| --- | --- | --- |
+| `frontend` | http://localhost:3000 (`FRONTEND_PORT`) | Operations console (nginx + React build) |
+| `api` | http://localhost:8080 (`PORT`) | Go HTTP API (also reachable through the frontend at `/api/*`); Prometheus metrics at `/metrics` |
+| `worker` | http://localhost:9091/metrics (`WORKER_METRICS_HOST_PORT`) | CSV ingestion, payout settlement, webhook delivery, and its own Prometheus metrics endpoint |
+| `postgres` | internal `postgres:5432` (host `54322`) | Source of truth |
+| `redis` | internal `redis:6379` (host `63799`) | Analytics cache |
+
+Seeded tenants: **FoodFast** (`foodfast`) and **ShopKart** (`shopkart`).
+Seeded accounts: `foodfast`, `shopkart`, `alice`, `bob`, `platform_fee_escrow`.
+
+## Operations console
+
+The frontend lives in [`frontend/`](./frontend) (React 19 + Vite 6 +
+TypeScript, no UI framework). In production nginx serves the static build and
+proxies `/api/*` to `api:8080`, keeping the browser same-origin.
+
+- **Overview** — 24h settled volume, failure rate, top recipient and top
+  recipients bars per tenant. Auto-refreshes every 10s with a manual refresh
+  button.
+- **Batch ingestion** — upload a payout CSV (`external_ref`,
+  `recipient_account_id`, `amount_cents`, `updated_at`), header and row count
+  validated client-side, then stream live ingestion progress (`rows_processed`,
+  errors, rolling throughput, elapsed time). Invalid rows never fail the batch;
+  download them as an error CSV. Upload history is kept in `localStorage` and
+  progress resumes after a reload.
+- **Payouts explorer** — keyset-paginated table (`after` cursor, 25/50/100 rows
+  per page) with live status badges.
+- **Webhooks** — per-tenant mock receiver switch (`200 OK` / `500 Error` /
+  `10s Delay`), live delivery table filtered server-side by status, latency and
+  attempt counts, last error, and a **Replay** action for permanently failed
+  events.
+- **Stress lab** — one-click demonstrations of the concurrency requirements:
+  1. **50 concurrent opposing transfers** — 25 each way with unique idempotency
+     keys, reporting success/fail counts and verifying total system balance is
+     conserved.
+  2. **100 simultaneous analytics refreshes** — reports wall time,
+     p50/p95/p99/max latency and a latency histogram.
+  3. **Webhook burst (slow vs healthy tenant)** — switches one tenant to 10s
+     delay and the other to 200 OK, uploads batches to both, and compares
+     deliveries, pending events, attempts and latency in real time.
+
+The top bar always shows the **Total System Balance**, polled every 2s, and the
+active tenant switch (sidebar navigation follows the visible section).
+
+### Frontend local development
+
+With `api` running on `localhost:8080`:
+
+```bash
+cd frontend
+npm install
+npm run dev        # http://localhost:5173, proxies /api -> localhost:8080
+npm run build      # tsc --noEmit && vite build
+```
+
+## Prometheus metrics
+
+Both processes expose Prometheus text metrics on their own registries:
+
+```bash
+curl -s http://localhost:8080/metrics  | grep '^pulsepay_'   # API
+curl -s http://localhost:9091/metrics  | grep '^pulsepay_'   # worker
+```
+
+API metrics cover HTTP requests/latency and transfer outcomes. Worker metrics
+cover batch ingestion (batches, rows, row errors), settlement outcomes, webhook
+delivery attempts/latency, and the pending webhook backlog gauge. To scrape
+both with Prometheus, target `api:8080` and `worker:9090` inside the Compose
+network.
+
+## Sample CSV files
+
+Ready-to-upload files for exercising the console end to end:
+
+- [`samples/demo-payouts.csv`](./samples/demo-payouts.csv) — main demo: 66 rows
+  including 54 valid payouts, 3 settlement failures and 9 malformed rows for the
+  error report.
+- [`samples/webhook-failure.csv`](./samples/webhook-failure.csv) — 4 rows to
+  upload while a tenant is in 500 Error mode, producing retries and FAILED
+  events to Replay.
+- [`samples/large-batch.csv`](./samples/large-batch.csv) — optional 6,000-row
+  batch for multi-chunk ingestion and throughput testing.
+
+See [`samples/README.md`](./samples/README.md) for exact expected results,
+timings and a step-by-step walkthrough.
+
+## Resetting dev data
+
+To wipe all payouts, batches, transfers, webhook events, idempotency keys and
+uploaded files, and restore the seeded account balances:
+
+```bash
+./scripts/reset-dev.sh
+```
+
+This stops the API and worker while truncating tables, resets IDs to 1, clears
+the uploads volume and restarts both services (which also resets mock webhook
+modes to `200 OK`). In the browser, click **Clear history** under *Recent
+batches* in the Batch ingestion panel if old local batch entries remain.
+
+## Backend smoke test
+
+With the stack running and otherwise idle:
+
+```bash
+./scripts/verify.sh
+```
+
+It exercises idempotency, 50 opposing transfers, stale-row handling, killing
+the worker mid-ingestion and mid-settlement, and slow-vs-healthy tenant webhook
+isolation. Note that it moves test money and generates a large webhook backlog
+(50,000 payouts × 2 events) that can take the worker a long time to drain.
+
+## Project layout
+
+```
+backend/          Go API, worker, migrations, payout/webhook/analytics packages
+frontend/         React + Vite + TypeScript operations console
+  src/api.ts      Typed API client (envelope parsing, ApiError)
+  src/components/ Overview, UploadPanel, PayoutsPanel, WebhooksPanel, StressPanel
+  nginx.conf      Static serving + /api reverse proxy
+scripts/          verify.sh backend checks, reset-dev.sh data reset
+docker-compose.yml
+architecture.md
+```
+
+## API quick reference
+
+All success responses use `{ "success": true, "data": ... }`; errors use
+`{ "success": false, "error": { "code", "message" } }`.
+
+| Method | Path | Notes |
+| --- | --- | --- |
+| `GET` | `/balance/total` | Sum of all account balances |
+| `POST` | `/transfers` | Requires `Idempotency-Key`; `{from_account,to_account,amount_cents}` |
+| `POST` | `/tenants/:id/payout-batches` | `multipart/form-data` `file`; requires `Idempotency-Key`; returns `202 {id}` |
+| `GET` | `/tenants/:id/payout-batches/:batchId` | Ingestion progress (`status`, `rows_processed`, `error_count`) |
+| `GET` | `/tenants/:id/payout-batches/:batchId/errors` | Error CSV download |
+| `GET` | `/tenants/:id/payouts?after=&limit=` | Keyset-paginated payouts |
+| `GET` | `/tenants/:id/analytics` | 24h volume, failure rate, top recipients (Redis cached) |
+| `GET` | `/tenants/:id/webhook-events?status=` | Latest events, optional status filter |
+| `POST` | `/tenants/:id/webhook-events/:eventId/replay` | Requeue a failed event |
+| `PUT` | `/mock-webhook/:tenantId/mode` | Set mock receiver mode: `ok`, `error`, `delay` |
+| `GET` | `/metrics` | Prometheus metrics (API process; worker exposes its own on port `9090`) |

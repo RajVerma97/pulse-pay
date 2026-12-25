@@ -67,6 +67,17 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  frontend:
+    container_name: frontend
+    build: ./frontend
+    ports:
+      - "${FRONTEND_PORT:-3000}:80"
+    networks:
+      - go-project-network
+    depends_on:
+      - api
+    restart: unless-stopped
+
   postgres:
     image: postgres:15-alpine
     container_name: infra-postgres
