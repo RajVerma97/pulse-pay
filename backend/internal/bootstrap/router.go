@@ -3,10 +3,12 @@ package bootstrap
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/RajVerma97/pulse-pay/internal/helpers"
 	"github.com/RajVerma97/pulse-pay/internal/logger"
+	"github.com/RajVerma97/pulse-pay/internal/metrics"
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 )
@@ -17,10 +19,29 @@ func (a *App) Router() *gin.Engine {
 	}
 
 	router := gin.New()
-	router.Use(gin.Recovery(), requestLogger())
+	router.Use(gin.Recovery(), requestLogger(), metricsMiddleware())
 
 	a.registerRoutes(router)
 	return router
+}
+
+func metricsMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if c.Request.URL.Path == "/metrics" {
+			c.Next()
+			return
+		}
+		start := time.Now()
+		c.Next()
+
+		route := c.FullPath()
+		if route == "" {
+			route = metrics.RouteUnmatched
+		}
+		method := c.Request.Method
+		metrics.HTTPRequestsTotal.WithLabelValues(method, route, strconv.Itoa(c.Writer.Status())).Inc()
+		metrics.HTTPRequestDuration.WithLabelValues(method, route).Observe(time.Since(start).Seconds())
+	}
 }
 
 func requestLogger() gin.HandlerFunc {

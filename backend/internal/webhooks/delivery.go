@@ -14,9 +14,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/RajVerma97/pulse-pay/internal/metrics"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
-
 
 type Sender struct {
 	db     *pgxpool.Pool
@@ -33,7 +33,14 @@ func NewSender(db *pgxpool.Pool) *Sender {
 func (s *Sender) Run(ctx context.Context) {
 	var wg sync.WaitGroup
 	defer wg.Wait()
+	lastPending := time.Time{}
 	for {
+		if time.Since(lastPending) >= 30*time.Second {
+			if count, err := s.repo.CountPending(ctx, s.db); err == nil {
+				metrics.WebhookPendingEvents.Set(float64(count))
+			}
+			lastPending = time.Now()
+		}
 		endpoints, err := s.repo.DueEndpoints(ctx, s.db)
 		if err != nil && ctx.Err() == nil {
 			log.Printf("webhooks: %v", err)
@@ -90,6 +97,18 @@ func (s *Sender) deliver(ctx context.Context, ep Endpoint, e Event) {
 			status = StatusFailed
 		}
 	}
+
+	outcome := metrics.WebhookOutcomeDelivered
+	if err != nil {
+		if status == StatusFailed {
+			outcome = metrics.WebhookOutcomeFailed
+		} else {
+			outcome = metrics.WebhookOutcomeRetry
+		}
+	}
+	metrics.WebhookAttemptsTotal.WithLabelValues(outcome).Inc()
+	metrics.WebhookDeliveryDuration.Observe(time.Since(start).Seconds())
+
 	if err := s.repo.SaveResult(ctx, s.db, e.ID, status, attempts, delay,
 		lastError, time.Since(start)); err != nil {
 		log.Printf("webhooks: save event %d: %v", e.ID, err)

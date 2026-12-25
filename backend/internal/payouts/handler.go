@@ -13,6 +13,7 @@ import (
 
 	"github.com/RajVerma97/pulse-pay/internal/httpx"
 	"github.com/RajVerma97/pulse-pay/internal/idempotency"
+	"github.com/RajVerma97/pulse-pay/internal/metrics"
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
 )
@@ -55,6 +56,8 @@ func (h *Handler) Upload(c *gin.Context) {
 	}
 	if !isNew {
 		os.Remove(path) // retry: the first upload's file is already saved
+	} else {
+		metrics.PayoutBatchesCreatedTotal.Inc()
 	}
 	httpx.SuccessResponse(c, http.StatusAccepted, res)
 }

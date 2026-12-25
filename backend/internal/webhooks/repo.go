@@ -72,6 +72,14 @@ func (Repo) DueEvents(ctx context.Context, db *pgxpool.Pool, tenant string, limi
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[Event])
 }
 
+// CountPending returns the number of webhook events waiting for delivery.
+func (Repo) CountPending(ctx context.Context, db *pgxpool.Pool) (int64, error) {
+	var n int64
+	err := db.QueryRow(ctx, `SELECT count(*) FROM webhook_events WHERE status = $1`, StatusPending).Scan(&n)
+	return n, err
+}
+
+// SaveResult stores the outcome of a delivery attempt.
 func (Repo) SaveResult(ctx context.Context, db *pgxpool.Pool, id int64, status Status,
 	attempts int, delay time.Duration, lastError string, latency time.Duration) error {
 	_, err := db.Exec(ctx, `UPDATE webhook_events SET status = $2, attempts = $3,

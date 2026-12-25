@@ -6,6 +6,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/RajVerma97/pulse-pay/internal/metrics"
 	"github.com/RajVerma97/pulse-pay/internal/payouts"
 	"github.com/RajVerma97/pulse-pay/internal/wallets"
 	"github.com/jackc/pgx/v5"
@@ -89,5 +90,13 @@ func (s *Settler) settleNext(ctx context.Context) error {
 		VALUES ($1, $2, $3)`, tenant, id, event); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	if status == payouts.PayoutSettled {
+		metrics.PayoutsSettledTotal.Inc()
+	} else {
+		metrics.PayoutsFailedTotal.WithLabelValues(string(reason)).Inc()
+	}
+	return nil
 }

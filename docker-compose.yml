@@ -51,6 +51,9 @@ services:
       - REDIS_HOST=${REDIS_HOST:-redis}
       - REDIS_PORT=${REDIS_PORT:-6379}
       - REDIS_DB=${REDIS_DB:-0}
+      - WORKER_METRICS_PORT=${WORKER_METRICS_PORT:-9090}
+    ports:
+      - "${WORKER_METRICS_HOST_PORT:-9091}:${WORKER_METRICS_PORT:-9090}"
     volumes:
       - uploads:/data/uploads
     mem_limit: 256m
