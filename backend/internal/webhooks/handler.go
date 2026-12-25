@@ -17,12 +17,37 @@ type Handler struct {
 func NewHandler(db *pgxpool.Pool) *Handler { return &Handler{db: db} }
 
 func (h *Handler) List(c *gin.Context) {
-	events, err := h.repo.List(c.Request.Context(), h.db, c.Param("id"), c.Query("status"))
+	after, err := strconv.ParseInt(c.DefaultQuery("after", "0"), 10, 64)
+	if err != nil || after < 0 {
+		httpx.WriteError(c, http.StatusBadRequest, "BAD_REQUEST", "invalid after")
+		return
+	}
+	limit, err := strconv.Atoi(c.DefaultQuery("limit", "100"))
+	if err != nil || limit < 1 || limit > 200 {
+		httpx.WriteError(c, http.StatusBadRequest, "BAD_REQUEST", "limit must be 1-200")
+		return
+	}
+	status := c.Query("status")
+	if !validStatus(status) {
+		httpx.FailureResponse(c, ErrInvalidStatus)
+		return
+	}
+
+	events, err := h.repo.List(c.Request.Context(), h.db, c.Param("id"), status, after, limit)
 	if err != nil {
 		httpx.FailureResponse(c, err)
 		return
 	}
 	httpx.SuccessResponse(c, http.StatusOK, events)
+}
+
+func validStatus(status string) bool {
+	switch Status(status) {
+	case "", StatusPending, StatusDelivered, StatusFailed:
+		return true
+	default:
+		return false
+	}
 }
 
 func (h *Handler) Replay(c *gin.Context) {

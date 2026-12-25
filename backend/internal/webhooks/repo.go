@@ -3,6 +3,7 @@ package webhooks
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -31,52 +32,99 @@ type EventView struct {
 	LatencyMS *int            `json:"latency_ms"`
 }
 
-// List returns a tenant's latest events. An empty status means all of them.
-func (Repo) List(ctx context.Context, db *pgxpool.Pool, tenant, status string) ([]EventView, error) {
-	rows, err := db.Query(ctx, `SELECT id, payload, status, attempts, last_error, latency_ms
-		FROM webhook_events WHERE tenant_id = $1 AND ($2 = '' OR status = $2)
-		ORDER BY id DESC LIMIT 100`, tenant, status)
+// inOrderClause makes only the oldest still-pending event for a payout
+// eligible, so CREATED is delivered before SETTLED and a retried older event
+// cannot overtake a newer one. $1 must be the pending status; requires the
+// outer query table to be aliased as e.
+const inOrderClause = `
+	AND NOT EXISTS (
+		SELECT 1 FROM webhook_events older
+		WHERE older.payout_id = e.payout_id
+			AND older.id < e.id
+			AND older.status = $1
+	)`
+
+// latestClause prevents replaying an event that has been superseded by a
+// newer event for the same payout.
+const latestClause = `
+	AND NOT EXISTS (
+		SELECT 1 FROM webhook_events newer
+		WHERE newer.payout_id = e.payout_id AND newer.id > e.id
+	)`
+
+// List returns a page of a tenant's events, newest first. An empty status
+// means all statuses; after is the exclusive keyset cursor for pagination.
+func (Repo) List(ctx context.Context, db *pgxpool.Pool, tenant, status string, after int64, limit int) ([]EventView, error) {
+	rows, err := db.Query(ctx, `SELECT e.id, e.payload, e.status, e.attempts, e.last_error, e.latency_ms
+		FROM webhook_events e
+		WHERE e.tenant_id = $1
+			AND ($2 = '' OR e.status = $2)
+			AND ($3 = 0 OR e.id < $3)
+		ORDER BY e.id DESC LIMIT $4`, tenant, status, after, limit)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list webhook events: %w", err)
 	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[EventView])
+	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[EventView])
+	if err != nil {
+		return nil, fmt.Errorf("collect webhook events: %w", err)
+	}
+	return items, nil
 }
 
-// Replay queues a failed event again.
+// Replay queues a failed event again, unless a newer event for the same
+// payout has since superseded it.
 func (Repo) Replay(ctx context.Context, db *pgxpool.Pool, tenant string, id int64) (bool, error) {
-	tag, err := db.Exec(ctx, `UPDATE webhook_events
+	tag, err := db.Exec(ctx, `UPDATE webhook_events e
 		SET status = $1, attempts = 0, next_attempt_at = now(), last_error = ''
-		WHERE id = $2 AND tenant_id = $3 AND status = $4`,
+		WHERE e.id = $2 AND e.tenant_id = $3 AND e.status = $4`+latestClause,
 		StatusPending, id, tenant, StatusFailed)
-	return tag.RowsAffected() == 1, err
+	if err != nil {
+		return false, fmt.Errorf("replay webhook event %d: %w", id, err)
+	}
+	return tag.RowsAffected() == 1, nil
 }
 
 // DueEndpoints returns tenants that have something to send now.
 func (Repo) DueEndpoints(ctx context.Context, db *pgxpool.Pool) ([]Endpoint, error) {
-	rows, err := db.Query(ctx, `SELECT tenant_id, url, secret FROM webhook_endpoints w
-		WHERE EXISTS (SELECT 1 FROM webhook_events e WHERE e.tenant_id = w.tenant_id
-			AND e.status = $1 AND e.next_attempt_at <= now())`, StatusPending)
+	rows, err := db.Query(ctx, `SELECT w.tenant_id, w.url, w.secret FROM webhook_endpoints w
+		WHERE EXISTS (
+			SELECT 1 FROM webhook_events e
+			WHERE e.tenant_id = w.tenant_id
+				AND e.status = $1 AND e.next_attempt_at <= now()`+inOrderClause+`
+		)`, StatusPending)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list due webhook tenants: %w", err)
 	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[Endpoint])
+	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Endpoint])
+	if err != nil {
+		return nil, fmt.Errorf("collect due webhook tenants: %w", err)
+	}
+	return items, nil
 }
 
 func (Repo) DueEvents(ctx context.Context, db *pgxpool.Pool, tenant string, limit int) ([]Event, error) {
-	rows, err := db.Query(ctx, `SELECT id, payload, attempts FROM webhook_events
-		WHERE tenant_id = $1 AND status = $2 AND next_attempt_at <= now()
-		ORDER BY next_attempt_at, id LIMIT $3`, tenant, StatusPending, limit)
+	rows, err := db.Query(ctx, `SELECT e.id, e.payload, e.attempts FROM webhook_events e
+		WHERE e.tenant_id = $2 AND e.status = $1 AND e.next_attempt_at <= now()`+
+		inOrderClause+`
+		ORDER BY e.next_attempt_at, e.id LIMIT $3`, StatusPending, tenant, limit)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list due webhook events: %w", err)
 	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[Event])
+	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Event])
+	if err != nil {
+		return nil, fmt.Errorf("collect due webhook events: %w", err)
+	}
+	return items, nil
 }
 
 // CountPending returns the number of webhook events waiting for delivery.
 func (Repo) CountPending(ctx context.Context, db *pgxpool.Pool) (int64, error) {
 	var n int64
 	err := db.QueryRow(ctx, `SELECT count(*) FROM webhook_events WHERE status = $1`, StatusPending).Scan(&n)
-	return n, err
+	if err != nil {
+		return 0, fmt.Errorf("count pending webhook events: %w", err)
+	}
+	return n, nil
 }
 
 // SaveResult stores the outcome of a delivery attempt.
@@ -85,5 +133,8 @@ func (Repo) SaveResult(ctx context.Context, db *pgxpool.Pool, id int64, status S
 	_, err := db.Exec(ctx, `UPDATE webhook_events SET status = $2, attempts = $3,
 		next_attempt_at = now() + $4 * interval '1 second', last_error = $5, latency_ms = $6
 		WHERE id = $1`, id, status, attempts, delay.Seconds(), lastError, latency.Milliseconds())
-	return err
+	if err != nil {
+		return fmt.Errorf("save webhook event %d result: %w", id, err)
+	}
+	return nil
 }

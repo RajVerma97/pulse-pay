@@ -11,7 +11,7 @@ const (
 )
 
 const (
-	perTenant    = 5
+	perTenant    = 25
 	maxAttempts  = 5
 	sendTimeout  = 5 * time.Second
 	pollInterval = time.Second

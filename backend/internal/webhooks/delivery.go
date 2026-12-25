@@ -8,14 +8,15 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"strconv"
 	"sync"
 	"time"
 
+	"github.com/RajVerma97/pulse-pay/internal/logger"
 	"github.com/RajVerma97/pulse-pay/internal/metrics"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.uber.org/zap"
 )
 
 type Sender struct {
@@ -26,7 +27,13 @@ type Sender struct {
 }
 
 func NewSender(db *pgxpool.Pool) *Sender {
-	return &Sender{db: db, client: &http.Client{Timeout: sendTimeout}}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.MaxIdleConns = 200
+	transport.MaxIdleConnsPerHost = 100
+	return &Sender{
+		db:     db,
+		client: &http.Client{Timeout: sendTimeout, Transport: transport},
+	}
 }
 
 // Run assumes a single worker process.
@@ -38,49 +45,65 @@ func (s *Sender) Run(ctx context.Context) {
 		if time.Since(lastPending) >= 30*time.Second {
 			if count, err := s.repo.CountPending(ctx, s.db); err == nil {
 				metrics.WebhookPendingEvents.Set(float64(count))
+			} else if ctx.Err() == nil {
+				logger.Error("count pending webhook events", err)
 			}
 			lastPending = time.Now()
 		}
 		endpoints, err := s.repo.DueEndpoints(ctx, s.db)
 		if err != nil && ctx.Err() == nil {
-			log.Printf("webhooks: %v", err)
+			logger.Error("list due webhook tenants", err)
 		}
 		for _, ep := range endpoints {
 			if _, running := s.busy.LoadOrStore(ep.Tenant, true); running {
 				continue
 			}
 			wg.Add(1)
-			go func() {
+			go func(ep Endpoint) {
 				defer wg.Done()
 				defer s.busy.Delete(ep.Tenant)
 				s.sendBatch(ctx, ep)
-			}()
+			}(ep)
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(time.Second):
+		case <-time.After(pollInterval):
 		}
 	}
 }
 
-// sendBatch sends up to perTenant events at once for one tenant.
+// sendBatch keeps draining batches for one tenant until there is nothing due
+// right now, so healthy tenants aren't limited to one small batch per poll tick.
 func (s *Sender) sendBatch(ctx context.Context, ep Endpoint) {
-	events, err := s.repo.DueEvents(ctx, s.db, ep.Tenant, perTenant)
-	if err != nil {
-		log.Printf("webhooks: %v", err)
-		return
+	for ctx.Err() == nil {
+		events, err := s.repo.DueEvents(ctx, s.db, ep.Tenant, perTenant)
+		if err != nil {
+			if ctx.Err() == nil {
+				logger.Error("list due webhook events", err, zap.String("tenant", ep.Tenant))
+			}
+			return
+		}
+		if len(events) == 0 {
+			return
+		}
+
+		var wg sync.WaitGroup
+		for _, e := range events {
+			wg.Add(1)
+			go func(e Event) {
+				defer wg.Done()
+				s.deliver(ctx, ep, e)
+			}(e)
+		}
+		wg.Wait()
+
+		if len(events) < perTenant {
+			return // drained the currently due backlog
+		}
 	}
-	var wg sync.WaitGroup
-	for _, e := range events {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			s.deliver(ctx, ep, e)
-		}()
-	}
-	wg.Wait()
 }
+
 func (s *Sender) deliver(ctx context.Context, ep Endpoint, e Event) {
 	start := time.Now()
 	err := s.post(ctx, ep, e)
@@ -111,14 +134,17 @@ func (s *Sender) deliver(ctx context.Context, ep Endpoint, e Event) {
 
 	if err := s.repo.SaveResult(ctx, s.db, e.ID, status, attempts, delay,
 		lastError, time.Since(start)); err != nil {
-		log.Printf("webhooks: save event %d: %v", e.ID, err)
+		logger.Error("save webhook event result", err,
+			zap.String("tenant", ep.Tenant),
+			zap.Int64("event_id", e.ID),
+		)
 	}
 }
 
 func (s *Sender) post(ctx context.Context, ep Endpoint, e Event) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ep.URL, bytes.NewReader(e.Payload))
 	if err != nil {
-		return err
+		return fmt.Errorf("create webhook request: %w", err)
 	}
 	ts := strconv.FormatInt(time.Now().Unix(), 10)
 	mac := hmac.New(sha256.New, []byte(ep.Secret))
@@ -132,7 +158,7 @@ func (s *Sender) post(ctx context.Context, ep Endpoint, e Event) error {
 
 	res, err := s.client.Do(req)
 	if err != nil {
-		return err
+		return fmt.Errorf("deliver webhook: %w", err)
 	}
 	defer res.Body.Close()
 	io.Copy(io.Discard, io.LimitReader(res.Body, 4096))
