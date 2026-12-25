@@ -5,17 +5,19 @@ import (
 	"encoding/csv"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"os"
 	"strconv"
 
 	"github.com/RajVerma97/pulse-pay/internal/httpx"
 	"github.com/RajVerma97/pulse-pay/internal/idempotency"
+	"github.com/RajVerma97/pulse-pay/internal/logger"
 	"github.com/RajVerma97/pulse-pay/internal/metrics"
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
+	"go.uber.org/zap"
 )
 
 const maxUploadBytes = 100 << 20 // 100 MB
@@ -36,29 +38,52 @@ func (h *Handler) Upload(c *gin.Context) {
 		return
 	}
 
-	path, hash, err := h.saveFile(c)
+	ctx := c.Request.Context()
+	tenant := c.Param("id")
+	exists, err := h.service.TenantExists(ctx, tenant)
 	if err != nil {
-		log.Printf("save upload: %v", err)
-		httpx.WriteError(c, http.StatusBadRequest, "BAD_REQUEST", "could not read the file")
+		httpx.FailureResponse(c, err)
+		return
+	}
+	if !exists {
+		httpx.FailureResponse(c, ErrTenantNotFound)
 		return
 	}
 
-	res, isNew, err := h.service.CreateBatch(c.Request.Context(), c.Param("id"), key, hash, path)
-	if errors.Is(err, idempotency.ErrConflict) {
-		os.Remove(path)
-		httpx.WriteError(c, http.StatusConflict, "IDEMPOTENCY_CONFLICT", err.Error())
+	path, hash, err := h.saveFile(c)
+	if err != nil {
+		logger.Warn("upload rejected", zap.String("tenant", tenant), zap.Error(err))
+		httpx.FailureResponse(c, err)
 		return
 	}
+
+	keep := false
+	defer func() {
+		if keep {
+			return
+		}
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			logger.Warn("discard upload file", zap.String("path", path), zap.Error(err))
+		}
+	}()
+
+	res, isNew, err := h.service.CreateBatch(ctx, tenant, key, hash, path)
 	if err != nil {
-		log.Printf("create batch: %v", err)
+		if errors.Is(err, idempotency.ErrConflict) {
+			httpx.WriteError(c, http.StatusConflict, "IDEMPOTENCY_CONFLICT", err.Error())
+			return
+		}
 		httpx.FailureResponse(c, err)
 		return
 	}
 	if !isNew {
-		os.Remove(path) // retry: the first upload's file is already saved
-	} else {
-		metrics.PayoutBatchesCreatedTotal.Inc()
+		// Retry: the first upload's file is already saved; discard this copy.
+		httpx.SuccessResponse(c, http.StatusAccepted, res)
+		return
 	}
+
+	keep = true
+	metrics.PayoutBatchesCreatedTotal.Inc()
 	httpx.SuccessResponse(c, http.StatusAccepted, res)
 }
 
@@ -67,26 +92,39 @@ func (h *Handler) saveFile(c *gin.Context) (path, hash string, err error) {
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxUploadBytes)
 	reader, err := c.Request.MultipartReader()
 	if err != nil {
-		return "", "", err
+		return "", "", fmt.Errorf("%w: %w", ErrInvalidUpload, err)
 	}
 	for {
 		part, err := reader.NextPart()
 		if err != nil {
-			return "", "", err // includes a missing "file" field
+			var maxErr *http.MaxBytesError
+			if errors.As(err, &maxErr) {
+				return "", "", ErrFileTooLarge
+			}
+			return "", "", fmt.Errorf("%w: %w", ErrInvalidUpload, err)
 		}
 		if part.FormName() != "file" {
+			part.Close()
 			continue
 		}
 
 		f, err := os.CreateTemp(h.uploadDir, "batch-*.csv")
 		if err != nil {
-			return "", "", err
+			return "", "", fmt.Errorf("create upload temp file: %w", err)
 		}
 		sum := sha256.New()
-		_, err = io.Copy(io.MultiWriter(f, sum), part)
-		if err = errors.Join(err, f.Close()); err != nil {
+		_, copyErr := io.Copy(io.MultiWriter(f, sum), part)
+		closeErr := f.Close()
+		if copyErr != nil || closeErr != nil {
 			os.Remove(f.Name())
-			return "", "", err
+			if copyErr != nil {
+				var maxErr *http.MaxBytesError
+				if errors.As(copyErr, &maxErr) {
+					return "", "", ErrFileTooLarge
+				}
+				return "", "", fmt.Errorf("%w: %w", ErrInvalidUpload, copyErr)
+			}
+			return "", "", fmt.Errorf("close upload temp file: %w", closeErr)
 		}
 		return f.Name(), hex.EncodeToString(sum.Sum(nil)), nil
 	}
@@ -137,14 +175,14 @@ func (h *Handler) ErrorReport(c *gin.Context) {
 	rec := make([]string, 3)
 	for rows.Next() {
 		if err := rows.Scan(&rec[0], &rec[1], &rec[2]); err != nil {
-			log.Printf("error report: %v", err)
+			logger.Error("read error report row", err, zap.Int64("batch_id", b.ID))
 			return
 		}
 		w.Write(rec)
 	}
 	w.Flush()
 	if err := rows.Err(); err != nil {
-		log.Printf("error report: %v", err)
+		logger.Error("read error report", err, zap.Int64("batch_id", b.ID))
 	}
 }
 

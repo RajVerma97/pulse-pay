@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/RajVerma97/pulse-pay/internal/payouts"
@@ -19,19 +20,23 @@ type Job struct {
 	Done   int
 }
 
-
 // NextBatch includes INGESTING, so a crashed batch is picked up again.
 func (Repo) NextBatch(ctx context.Context, db *pgxpool.Pool) (j Job, err error) {
 	err = db.QueryRow(ctx, `SELECT id, tenant_id, file_path, rows_processed
 		FROM payout_batches WHERE status IN ($1, $2)
 		ORDER BY id LIMIT 1`, payouts.BatchPending, payouts.BatchIngesting).
 		Scan(&j.ID, &j.Tenant, &j.Path, &j.Done)
-	return j, err
+	if err != nil {
+		return j, err
+	}
+	return j, nil
 }
 
 func (Repo) SetStatus(ctx context.Context, db *pgxpool.Pool, id int64, status payouts.BatchStatus) error {
-	_, err := db.Exec(ctx, `UPDATE payout_batches SET status = $1 WHERE id = $2`, status, id)
-	return err
+	if _, err := db.Exec(ctx, `UPDATE payout_batches SET status = $1 WHERE id = $2`, status, id); err != nil {
+		return fmt.Errorf("set batch %d status %s: %w", id, status, err)
+	}
+	return nil
 }
 
 // QueuePayout saves a row. A brand new payout also gets a CREATED event.
@@ -51,7 +56,8 @@ func (Repo) QueuePayout(b *pgx.Batch, job Job, r Row) {
 		)
 		INSERT INTO webhook_events (tenant_id, payout_id, payload)
 		SELECT tenant_id, id, jsonb_build_object('payout_id', id,
-			'external_ref', external_ref, 'status', $7::text, 'reason', '')
+			'external_ref', external_ref, 'status', $7::text, 'reason', '',
+			'occurred_at', now())
 		FROM saved WHERE inserted`,
 		job.Tenant, job.ID, r.ExternalRef, r.Recipient, r.Amount, r.UpdatedAt, payouts.PayoutCreated)
 }
@@ -67,8 +73,11 @@ func (Repo) SaveProgress(ctx context.Context, tx pgx.Tx, id int64, from, to, bad
 	tag, err := tx.Exec(ctx, `UPDATE payout_batches
 		SET rows_processed = $1, error_count = error_count + $2
 		WHERE id = $3 AND rows_processed = $4`, to, bad, id, from)
-	if err == nil && tag.RowsAffected() != 1 {
-		err = ErrProgressChanged
+	if err != nil {
+		return fmt.Errorf("save batch progress: %w", err)
 	}
-	return err
+	if tag.RowsAffected() != 1 {
+		return ErrProgressChanged
+	}
+	return nil
 }

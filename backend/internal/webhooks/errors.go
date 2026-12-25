@@ -7,6 +7,7 @@ import (
 )
 
 var (
-	ErrEventNotFound = &httpx.Error{Status: http.StatusNotFound, Code: "EVENT_NOT_FOUND", Message: "failed event not found"}
-	ErrInvalidMode   = &httpx.Error{Status: http.StatusBadRequest, Code: "INVALID_MODE", Message: "mode must be ok, error or delay"}
+	ErrEventNotFound = httpx.NewError(http.StatusNotFound, "EVENT_NOT_FOUND", "failed event not found")
+	ErrInvalidMode   = httpx.NewError(http.StatusBadRequest, "INVALID_MODE", "mode must be ok, error or delay")
+	ErrInvalidStatus = httpx.NewError(http.StatusBadRequest, "INVALID_STATUS", "status must be PENDING, DELIVERED or FAILED")
 )

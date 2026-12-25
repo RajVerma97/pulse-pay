@@ -10,12 +10,18 @@ import (
 )
 
 type Error struct {
-	Status  int
-	Code    string
-	Message string
+	status  int
+	code    string
+	message string
 }
 
-func (e *Error) Error() string { return e.Message }
+// NewError builds a client-facing API error. Keep construction here so status,
+// code, and message are always set consistently.
+func NewError(status int, code, message string) *Error {
+	return &Error{status: status, code: code, message: message}
+}
+
+func (e *Error) Error() string { return e.message }
 
 // FailureResponse writes the response for any error. Expected domain errors
 // are returned to the caller; unexpected errors are logged with request
@@ -23,10 +29,10 @@ func (e *Error) Error() string { return e.Message }
 func FailureResponse(c *gin.Context, err error) {
 	var e *Error
 	if errors.As(err, &e) {
-		if e.Status >= http.StatusInternalServerError {
+		if e.status >= http.StatusInternalServerError {
 			logRequestError(c, err)
 		}
-		WriteError(c, e.Status, e.Code, e.Message)
+		WriteError(c, e.status, e.code, e.message)
 		return
 	}
 	logRequestError(c, err)

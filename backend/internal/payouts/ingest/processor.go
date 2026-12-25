@@ -4,17 +4,19 @@ import (
 	"context"
 	"encoding/csv"
 	"errors"
+	"fmt"
 	"io"
-	"log"
 	"os"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/RajVerma97/pulse-pay/internal/logger"
 	"github.com/RajVerma97/pulse-pay/internal/metrics"
 	"github.com/RajVerma97/pulse-pay/internal/payouts"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.uber.org/zap"
 )
 
 var csvHeader = []string{"external_ref", "recipient_account_id", "amount_cents", "updated_at"}
@@ -39,8 +41,8 @@ func (p *Processor) Run(ctx context.Context) {
 		if err == nil {
 			continue
 		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			log.Printf("ingest: %v", err)
+		if !errors.Is(err, pgx.ErrNoRows) && ctx.Err() == nil {
+			logger.Error("ingest iteration failed", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -57,40 +59,59 @@ func (p *Processor) ingestNext(ctx context.Context) error {
 
 	f, r, err := openCSV(job.Path)
 	if err != nil {
-		log.Printf("batch %d: %v", job.ID, err)
+		logger.Error("open payout CSV", err,
+			zap.Int64("batch_id", job.ID),
+			zap.String("path", job.Path),
+		)
 		if err := p.repo.SetStatus(ctx, p.db, job.ID, payouts.BatchFailed); err != nil {
-			return err
+			return fmt.Errorf("mark batch %d failed: %w", job.ID, err)
 		}
 		metrics.PayoutBatchesFailedTotal.Inc()
+		p.removeFile(job.Path, job.ID)
 		return nil
 	}
 	defer f.Close()
 
 	if err := p.repo.SetStatus(ctx, p.db, job.ID, payouts.BatchIngesting); err != nil {
-		return err
+		return fmt.Errorf("mark batch %d ingesting: %w", job.ID, err)
 	}
 	if err := p.readRows(ctx, job, r); err != nil {
-		return err
+		return fmt.Errorf("ingest batch %d: %w", job.ID, err)
 	}
 	if err := p.repo.SetStatus(ctx, p.db, job.ID, payouts.BatchCompleted); err != nil {
-		return err
+		return fmt.Errorf("mark batch %d completed: %w", job.ID, err)
 	}
 	metrics.PayoutBatchesCompletedTotal.Inc()
+	p.removeFile(job.Path, job.ID)
 	return nil
+}
+
+func (p *Processor) removeFile(path string, batchID int64) {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		logger.Warn("remove processed payout CSV",
+			zap.Int64("batch_id", batchID),
+			zap.String("path", path),
+			zap.Error(err),
+		)
+	}
 }
 
 func openCSV(path string) (*os.File, *csv.Reader, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("open CSV: %w", err)
 	}
 	r := csv.NewReader(f)
 	r.FieldsPerRecord = -1
 
 	header, err := r.Read()
-	if err != nil || !slices.Equal(header, csvHeader) {
+	if err != nil {
 		f.Close()
-		return nil, nil, ErrInvalidHeader
+		return nil, nil, fmt.Errorf("%w: %w", ErrInvalidHeader, err)
+	}
+	if !slices.Equal(header, csvHeader) {
+		f.Close()
+		return nil, nil, fmt.Errorf("%w: got %q, want %q", ErrInvalidHeader, header, csvHeader)
 	}
 	return f, r, nil
 }
@@ -104,7 +125,7 @@ func (p *Processor) readRows(ctx context.Context, job Job, r *csv.Reader) error 
 		}
 		var parseErr *csv.ParseError
 		if err != nil && !errors.As(err, &parseErr) {
-			return err
+			return fmt.Errorf("read CSV row %d: %w", n, err)
 		}
 		if n <= job.Done {
 			continue // committed before a restart
@@ -139,18 +160,18 @@ func (p *Processor) commit(ctx context.Context, batchID int64, c *chunk) error {
 	}
 	tx, err := p.db.Begin(ctx)
 	if err != nil {
-		return err
+		return fmt.Errorf("begin ingest transaction: %w", err)
 	}
 	defer tx.Rollback(ctx)
 
 	if err := tx.SendBatch(ctx, &c.queries).Close(); err != nil {
-		return err
+		return fmt.Errorf("insert payout chunk: %w", err)
 	}
 	if err := p.repo.SaveProgress(ctx, tx, batchID, c.from, c.to, c.bad); err != nil {
-		return err
+		return fmt.Errorf("save batch progress: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return err
+		return fmt.Errorf("commit ingest transaction: %w", err)
 	}
 	metrics.PayoutRowsProcessedTotal.Add(float64(c.to - c.from))
 	metrics.PayoutRowErrorsTotal.Add(float64(c.bad))

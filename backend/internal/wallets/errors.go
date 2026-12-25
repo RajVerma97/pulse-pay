@@ -7,6 +7,6 @@ import (
 )
 
 var (
-	ErrNotFound     = &httpx.Error{Status: http.StatusNotFound, Code: "ACCOUNT_NOT_FOUND", Message: "account not found"}
-	ErrInsufficient = &httpx.Error{Status: http.StatusUnprocessableEntity, Code: "INSUFFICIENT_BALANCE", Message: "insufficient balance"}
+	ErrNotFound     = httpx.NewError(http.StatusNotFound, "ACCOUNT_NOT_FOUND", "account not found")
+	ErrInsufficient = httpx.NewError(http.StatusUnprocessableEntity, "INSUFFICIENT_BALANCE", "insufficient balance")
 )
