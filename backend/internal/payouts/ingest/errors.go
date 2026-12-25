@@ -10,5 +10,5 @@ var (
 	ErrInvalidAmount    = errors.New("invalid amount_cents")
 	ErrInvalidUpdatedAt = errors.New("invalid updated_at")
 	ErrProgressChanged  = errors.New("batch progress changed unexpectedly")
-	ErrInvalidChars = errors.New("invalid characters")
+	ErrInvalidChars     = errors.New("invalid characters")
 )
