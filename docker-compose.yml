@@ -18,6 +18,9 @@ services:
       - REDIS_PORT=${REDIS_PORT:-6379}
       - REDIS_DB=${REDIS_DB:-0}
       - CACHE_TTL=${CACHE_TTL:-10s}
+      - UPLOAD_DIR=${UPLOAD_DIR:-/data/uploads}
+    volumes:
+      - uploads:/data/uploads
     ports:
       - "${PORT:-8080}:${PORT:-8080}"
     mem_limit: 256m
@@ -48,6 +51,8 @@ services:
       - REDIS_HOST=${REDIS_HOST:-redis}
       - REDIS_PORT=${REDIS_PORT:-6379}
       - REDIS_DB=${REDIS_DB:-0}
+    volumes:
+      - uploads:/data/uploads
     mem_limit: 256m
     cpus: 0.5
     networks:
@@ -106,3 +111,4 @@ networks:
 volumes:
   postgres-data:
   redis-data:
+  uploads:
