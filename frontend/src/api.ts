@@ -87,9 +87,18 @@ export function errorReportUrl(tenant: TenantId, batchId: number): string {
   return `${API_BASE}/tenants/${tenant}/payout-batches/${batchId}/errors`
 }
 
-export function listWebhookEvents(tenant: TenantId, status?: DeliveryStatus | ''): Promise<WebhookEvent[]> {
-  const query = status ? `?status=${status}` : ''
-  return request<WebhookEvent[]>(`/tenants/${tenant}/webhook-events${query}`, { cache: 'no-store' })
+export function listWebhookEvents(
+  tenant: TenantId,
+  options: { status?: DeliveryStatus | ''; after?: number; limit?: number } = {},
+): Promise<WebhookEvent[]> {
+  const params = new URLSearchParams()
+  if (options.status) params.set('status', options.status)
+  if (options.after) params.set('after', String(options.after))
+  if (options.limit) params.set('limit', String(options.limit))
+  const query = params.toString()
+  return request<WebhookEvent[]>(`/tenants/${tenant}/webhook-events${query ? `?${query}` : ''}`, {
+    cache: 'no-store',
+  })
 }
 
 export function replayWebhookEvent(tenant: TenantId, eventId: number): Promise<{ id: number }> {

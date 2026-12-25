@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  ChevronLeft,
+  ChevronRight,
   Inbox,
   RefreshCw,
   RotateCcw,
@@ -46,6 +48,9 @@ const FILTERS: Array<{ value: FilterStatus; label: string }> = [
   { value: 'FAILED', label: 'Failed' },
 ]
 
+const PAGE_SIZES = [25, 50, 100]
+const DEFAULT_PAGE_SIZE = 25
+
 interface WebhooksPanelProps {
   tenant: TenantId
   mockModes: Record<TenantId, MockMode>
@@ -61,8 +66,14 @@ export function WebhooksPanel({
   onModeChange,
   pushToast,
 }: WebhooksPanelProps) {
-  const [allEvents, setAllEvents] = useState<WebhookEvent[]>([])
-  const [statusEvents, setStatusEvents] = useState<WebhookEvent[]>([])
+  const [pageEvents, setPageEvents] = useState<WebhookEvent[]>([])
+  const [latestEvents, setLatestEvents] = useState<WebhookEvent[]>([])
+  const [filteredLatest, setFilteredLatest] = useState<{ filter: FilterStatus; count: number }>({
+    filter: 'ALL',
+    count: 0,
+  })
+  const [limit, setLimit] = useState(DEFAULT_PAGE_SIZE)
+  const [cursorStack, setCursorStack] = useState<number[]>([0])
   const [loading, setLoading] = useState(true)
   const [syncing, setSyncing] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -72,24 +83,40 @@ export function WebhooksPanel({
   const [replaying, setReplaying] = useState<Set<number>>(() => new Set())
   const reqRef = useRef(0)
 
+  const after = cursorStack[cursorStack.length - 1] ?? 0
+  const pageNumber = cursorStack.length
+
   const load = useCallback(
     async (showSpinner: boolean) => {
       const req = ++reqRef.current
       if (showSpinner) setLoading(true)
       else setSyncing(true)
       try {
-        // Always fetch the latest 100 for counts/overview, and fetch the active
-        // status filter server-side so older failed events aren't hidden behind
-        // a large pending backlog.
-        const [latest, filtered] = await Promise.all([
-          listWebhookEvents(tenant),
+        // Page events are filtered and paged server-side with a keyset cursor
+        // (newest first, id < after). The latest 100 are also fetched so the
+        // status tabs can show recent counts regardless of the current page.
+        const latestPromise = listWebhookEvents(tenant, { limit: 100 })
+        const filteredLatestPromise =
           filter === 'ALL'
-            ? Promise.resolve<WebhookEvent[] | null>(null)
-            : listWebhookEvents(tenant, filter),
+            ? latestPromise
+            : listWebhookEvents(tenant, { status: filter, limit: 100 })
+        const pagePromise =
+          filter === 'ALL' && after === 0 && limit === 100
+            ? latestPromise
+            : listWebhookEvents(tenant, {
+                status: filter === 'ALL' ? '' : filter,
+                after,
+                limit,
+              })
+        const [latest, latestForFilter, page] = await Promise.all([
+          latestPromise,
+          filteredLatestPromise,
+          pagePromise,
         ])
         if (req !== reqRef.current) return
-        setAllEvents(latest)
-        setStatusEvents(filtered ?? [])
+        setLatestEvents(latest)
+        setFilteredLatest({ filter, count: latestForFilter.length })
+        setPageEvents(page)
         setError(null)
         setUpdatedAt(Date.now())
       } catch (err: unknown) {
@@ -102,12 +129,12 @@ export function WebhooksPanel({
         }
       }
     },
-    [tenant, filter],
+    [tenant, filter, after, limit],
   )
 
   useEffect(() => {
     setLoading(true)
-    setStatusEvents([])
+    setPageEvents([])
     void load(true)
   }, [load])
 
@@ -121,19 +148,43 @@ export function WebhooksPanel({
 
   const counts = useMemo(() => {
     const base: Record<FilterStatus, number> = {
-      ALL: allEvents.length,
+      ALL: latestEvents.length,
       PENDING: 0,
       DELIVERED: 0,
       FAILED: 0,
     }
-    for (const event of allEvents) base[event.status]++
+    for (const event of latestEvents) base[event.status]++
     if (filter !== 'ALL') {
-      base[filter] = Math.max(base[filter], statusEvents.length)
+      base[filter] = Math.max(base[filter], filteredLatest.filter === filter ? filteredLatest.count : 0)
     }
     return base
-  }, [allEvents, statusEvents, filter])
+  }, [latestEvents, filteredLatest, filter])
 
-  const visible = filter === 'ALL' ? allEvents : statusEvents
+  const visible = pageEvents
+  const hasMore = pageEvents.length === limit
+
+  function handleFilterChange(next: FilterStatus) {
+    if (next === filter) return
+    setFilter(next)
+    setCursorStack([0])
+  }
+
+  function handleLimitChange(nextLimit: number) {
+    setLimit(nextLimit)
+    setCursorStack([0])
+  }
+
+  function nextPage() {
+    if (loading || !hasMore) return
+    const last = pageEvents[pageEvents.length - 1]
+    if (!last) return
+    setCursorStack((stack) => [...stack, last.id])
+  }
+
+  function prevPage() {
+    if (loading) return
+    setCursorStack((stack) => (stack.length > 1 ? stack.slice(0, -1) : stack))
+  }
 
   async function handleReplay(event: WebhookEvent) {
     setReplaying((prev) => new Set(prev).add(event.id))
@@ -243,9 +294,10 @@ export function WebhooksPanel({
           <div>
             <h3>Webhook deliveries</h3>
             <p>
-              Latest 100 events for <strong>{tenantName(tenant)}</strong>, filtered
-              server-side by status. Each payout produces a <code>CREATED</code> event
-              followed by <code>SETTLED</code> or <code>FAILED</code>.
+              Newest-first events for <strong>{tenantName(tenant)}</strong>, filtered
+              server-side by status and paged with keyset cursors. Each payout produces
+              a <code>CREATED</code> event followed by <code>SETTLED</code> or{' '}
+              <code>FAILED</code>.
             </p>
           </div>
           <div className="card-actions">
@@ -270,7 +322,7 @@ export function WebhooksPanel({
             <button
               type="button"
               className="btn btn--ghost btn--icon"
-              onClick={() => void load(allEvents.length === 0)}
+              onClick={() => void load(pageEvents.length === 0)}
               disabled={loading || syncing}
               aria-label="Refresh webhook events"
               title="Refresh webhook events"
@@ -291,12 +343,39 @@ export function WebhooksPanel({
               key={item.value}
               className={cx('tab', filter === item.value && 'is-active')}
               aria-pressed={filter === item.value}
-              onClick={() => setFilter(item.value)}
+              onClick={() => handleFilterChange(item.value)}
             >
               {item.label}
               <span className="tab__count mono">{counts[item.value]}</span>
             </button>
           ))}
+        </div>
+
+        <div className="table-toolbar">
+          <div className="table-toolbar__meta">
+            <span className="mono chip-soft">after = {after}</span>
+            <span className="mono chip-soft">limit = {limit}</span>
+            {(loading || syncing) && pageEvents.length > 0 ? (
+              <span className="sync-note">
+                <Spinner size={12} /> Syncing page…
+              </span>
+            ) : null}
+          </div>
+          <label className="field field--inline">
+            <span className="field__label">Rows per page</span>
+            <select
+              className="select select--sm"
+              value={limit}
+              onChange={(e) => handleLimitChange(Number(e.target.value))}
+              aria-label="Rows per page"
+            >
+              {PAGE_SIZES.map((size) => (
+                <option value={size} key={size}>
+                  {size}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
 
         {error ? (
@@ -319,14 +398,18 @@ export function WebhooksPanel({
           <EmptyState
             icon={<Inbox size={22} />}
             title={
-              filter === 'ALL'
-                ? 'No webhook events yet'
-                : `No ${filter.toLowerCase()} events`
+              pageNumber > 1
+                ? 'No more webhook events at this cursor'
+                : filter === 'ALL'
+                  ? 'No webhook events yet'
+                  : `No ${filter.toLowerCase()} events`
             }
             hint={
-              filter === 'ALL'
-                ? 'Upload a payout batch or run a stress test; deliveries will show up here.'
-                : 'Server returned no events with this delivery status in the latest 100.'
+              pageNumber > 1
+                ? 'Head back to the previous page.'
+                : filter === 'ALL'
+                  ? 'Upload a payout batch or run a stress test; deliveries will show up here.'
+                  : 'Server returned no events with this delivery status.'
             }
           />
         ) : (
@@ -420,17 +503,50 @@ export function WebhooksPanel({
           </div>
         )}
 
+        <div className="table-pager">
+          <span className="pager-info">
+            Page <strong className="mono">{pageNumber}</strong>
+            <span className="dot-sep" />
+            Showing <strong className="mono">{formatNumber(visible.length)}</strong> events
+            {visible.length > 0 ? (
+              <>
+                <span className="dot-sep" />
+                IDs <strong className="mono">{visible[0].id}</strong>–
+                <strong className="mono">{visible[visible.length - 1].id}</strong>
+              </>
+            ) : null}
+          </span>
+          <div className="pager-buttons">
+            <button
+              type="button"
+              className="btn btn--secondary btn--sm"
+              onClick={prevPage}
+              disabled={loading || pageNumber <= 1}
+            >
+              <ChevronLeft size={15} />
+              Previous
+            </button>
+            <button
+              type="button"
+              className="btn btn--secondary btn--sm"
+              onClick={nextPage}
+              disabled={loading || !hasMore}
+              title={hasMore ? undefined : 'No further rows from this cursor'}
+            >
+              Next
+              <ChevronRight size={15} />
+            </button>
+          </div>
+        </div>
+
         <div className="table-foot">
           <span>
-            Showing <strong className="mono">{formatNumber(visible.length)}</strong>{' '}
-            {filter === 'ALL' ? 'latest events' : `${filter.toLowerCase()} events`}
+            {filter === 'ALL' ? 'All statuses' : `Server-filtered · ${filter}`}
           </span>
           <span className="dot-sep" />
-          <span>
-            {filter === 'ALL'
-              ? 'Latest 100 for this tenant'
-              : `Server-filtered · ${filter} · latest 100`}
-          </span>
+          <span>Newest first · keyset cursor</span>
+          <span className="dot-sep" />
+          <span>Tab counts reflect latest 100 events</span>
           <span className="dot-sep" />
           <span>Auto-refresh every 2s when tab is visible</span>
         </div>
