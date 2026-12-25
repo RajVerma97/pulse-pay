@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"github.com/RajVerma97/pulse-pay/internal/payouts"
 	"github.com/RajVerma97/pulse-pay/internal/wallets"
+	"github.com/RajVerma97/pulse-pay/internal/webhooks"
 	"github.com/gin-gonic/gin"
 )
 
@@ -11,5 +12,6 @@ func (a *App) registerRoutes(router *gin.Engine) {
 
 	router.GET("/health", a.health)
 	wallets.RegisterRoutes(router, handlers.Wallet)
-	payouts.RegisterRoutes(router,handlers.Payout)
+	payouts.RegisterRoutes(router, handlers.Payout)
+	webhooks.RegisterRoutes(router, handlers.Webhook, &webhooks.Mock{})
 }
