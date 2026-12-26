@@ -146,7 +146,7 @@ function BurstColumn({ role, summary }: { role: 'healthy' | 'slow'; summary: Bur
           <span className={cx('role-dot', isHealthy ? 'role-dot--ok' : 'role-dot--warn')} />
           <div>
             <strong>{tenantName(summary.tenant)}</strong>
-            <span>{isHealthy ? 'Healthy · 200 OK' : 'Slow · 10s delay'}</span>
+            <span>{isHealthy ? 'Healthy · 200 OK' : 'Slow · 10s delay (times out)'}</span>
           </div>
         </div>
         <Badge tone={isHealthy ? 'success' : 'warning'}>
@@ -406,7 +406,7 @@ export function StressPanel({
       const failedMode = modeResults.find((result) => result.status === 'rejected')
       if (failedMode?.status === 'rejected') throw failedMode.reason
       pushToast(
-        `Modes set — ${tenantName(slowTenant)} → 10s delay, ${tenantName(healthyTenant)} → 200 OK`,
+        `Modes set — ${tenantName(slowTenant)} → 10s delay (times out), ${tenantName(healthyTenant)} → 200 OK`,
         'success',
       )
 
@@ -839,8 +839,9 @@ export function StressPanel({
               <h3>Webhook burst: slow vs healthy</h3>
               <p>
                 Sends payout rows to both tenants at once. The slow tenant is switched to
-                a 10s delay; the healthy tenant answers 200 OK. Previous modes are
-                restored when the run ends.
+                a 10s delay, which exceeds the 5s delivery timeout so its attempts retry
+                and eventually fail; the healthy tenant answers 200 OK. Previous modes
+                are restored when the run ends.
               </p>
             </div>
           </div>
@@ -848,7 +849,7 @@ export function StressPanel({
           <div className="stress-form">
             <div className="form-row form-row--two">
               <label className="field">
-                <span className="field__label">Slow tenant · 10s delay</span>
+                <span className="field__label">Slow tenant · 10s delay (times out)</span>
                 <select
                   className="select"
                   value={slowTenant}

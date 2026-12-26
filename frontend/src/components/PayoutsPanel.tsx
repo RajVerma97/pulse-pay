@@ -206,6 +206,9 @@ export function PayoutsPanel({ tenant }: { tenant: TenantId }) {
                     </td>
                     <td>
                       <Badge tone={payoutTone(payout.status)}>{payout.status}</Badge>
+                      {payout.reason ? (
+                        <div className="cell-sub">reason: {payout.reason}</div>
+                      ) : null}
                     </td>
                   </tr>
                 ))}

@@ -42,6 +42,8 @@ export interface PayoutItem {
   recipient_account_id: string
   amount_cents: number
   status: PayoutStatus
+  reason: string
+  settled_at: string | null
 }
 
 export interface AnalyticsRecipient {
@@ -72,6 +74,7 @@ export interface WebhookEvent {
   attempts: number
   last_error: string
   latency_ms: number | null
+  superseded: boolean
 }
 
 export interface BalanceResponse {

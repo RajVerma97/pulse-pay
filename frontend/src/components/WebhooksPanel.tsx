@@ -8,7 +8,7 @@ import {
   TriangleAlert,
   Webhook,
 } from 'lucide-react'
-import { listWebhookEvents, replayWebhookEvent } from '../api'
+import { ApiError, listWebhookEvents, replayWebhookEvent } from '../api'
 import {
   cx,
   formatClock,
@@ -69,10 +69,6 @@ export function WebhooksPanel({
   const [pageEvents, setPageEvents] = useState<WebhookEvent[]>([])
   const [hasMore, setHasMore] = useState(false)
   const [latestEvents, setLatestEvents] = useState<WebhookEvent[]>([])
-  const [filteredLatest, setFilteredLatest] = useState<{ filter: FilterStatus; count: number }>({
-    filter: 'ALL',
-    count: 0,
-  })
   const [limit, setLimit] = useState(DEFAULT_PAGE_SIZE)
   const [cursorStack, setCursorStack] = useState<number[]>([0])
   const [loading, setLoading] = useState(true)
@@ -94,27 +90,18 @@ export function WebhooksPanel({
       else setSyncing(true)
       try {
         // Page events are filtered and paged server-side with a keyset cursor
-        // (newest first, id < after). The latest 100 are also fetched so the
-        // status tabs can show recent counts regardless of the current page.
-        // The page request asks for one extra row to detect a next page.
+        // (newest first, id < after). The latest 100 overall are fetched so all
+        // status-tab counts describe the same recent window. The page request
+        // asks for one extra row to detect a next page.
         const latestPromise = listWebhookEvents(tenant, { limit: 100 })
-        const filteredLatestPromise =
-          filter === 'ALL'
-            ? latestPromise
-            : listWebhookEvents(tenant, { status: filter, limit: 100 })
         const pagePromise = listWebhookEvents(tenant, {
           status: filter === 'ALL' ? '' : filter,
           after,
           limit: limit + 1,
         })
-        const [latest, latestForFilter, pageData] = await Promise.all([
-          latestPromise,
-          filteredLatestPromise,
-          pagePromise,
-        ])
+        const [latest, pageData] = await Promise.all([latestPromise, pagePromise])
         if (req !== reqRef.current) return
         setLatestEvents(latest)
-        setFilteredLatest({ filter, count: latestForFilter.length })
         setPageEvents(pageData.slice(0, limit))
         setHasMore(pageData.length > limit)
         setError(null)
@@ -155,21 +142,8 @@ export function WebhooksPanel({
       FAILED: 0,
     }
     for (const event of latestEvents) base[event.status]++
-    if (filter !== 'ALL') {
-      base[filter] = Math.max(base[filter], filteredLatest.filter === filter ? filteredLatest.count : 0)
-    }
     return base
-  }, [latestEvents, filteredLatest, filter])
-
-  const latestByPayout = useMemo(() => {
-    const map = new Map<number, number>()
-    for (const event of [...latestEvents, ...pageEvents]) {
-      const payoutId = event.payload?.payout_id
-      if (typeof payoutId !== 'number') continue
-      map.set(payoutId, Math.max(map.get(payoutId) ?? 0, event.id))
-    }
-    return map
-  }, [latestEvents, pageEvents])
+  }, [latestEvents])
 
   const visible = pageEvents
 
@@ -207,6 +181,9 @@ export function WebhooksPanel({
         err instanceof Error ? err.message : `Could not replay event #${event.id}`,
         'error',
       )
+      if (err instanceof ApiError && err.code === 'EVENT_SUPERSEDED') {
+        await load(false)
+      }
     } finally {
       setReplaying((prev) => {
         const next = new Set(prev)
@@ -221,7 +198,7 @@ export function WebhooksPanel({
       <SectionHeader
         eyebrow="03 · Delivery"
         title="Webhooks & mock endpoints"
-        description="Every payout state change emits a signed webhook. Switch the built-in mock receiver between 200 OK, 500 Error, and a 10s delay per tenant, then inspect deliveries and replay permanently failed events."
+        description="Every payout state change emits a signed webhook. Switch the built-in mock receiver between 200 OK, 500 Error, and a 10s delay per tenant (the delay exceeds the 5s delivery timeout, so attempts retry and eventually fail), then inspect deliveries and replay permanently failed events."
       />
 
       <div className="card mode-card">
@@ -296,7 +273,8 @@ export function WebhooksPanel({
         <p className="hint card-hint">
           Current selection: {TENANTS.map((t) => `${t.name} = ${MOCK_MODE_LABELS[mockModes[t.id]]}`).join(' · ')}.
           Mode state lives in API memory, resets if the API restarts, and is resynced
-          every 10s.
+          every 10s. <strong>10s Delay</strong> is longer than the 5s delivery timeout,
+          so it exercises timeout, retry and eventual failure rather than slow success.
         </p>
       </div>
 
@@ -443,13 +421,9 @@ export function WebhooksPanel({
                   const eventType = payload.status ?? 'EVENT'
                   const reason =
                     typeof payload.reason === 'string' ? payload.reason : ''
-                  const payoutId =
-                    typeof payload.payout_id === 'number' ? payload.payout_id : null
                   const isReplaying = replaying.has(event.id)
                   const isSuperseded =
-                    event.status === 'FAILED' &&
-                    payoutId !== null &&
-                    event.id < (latestByPayout.get(payoutId) ?? 0)
+                    event.status === 'FAILED' && event.superseded
                   return (
                     <tr key={event.id}>
                       <td>

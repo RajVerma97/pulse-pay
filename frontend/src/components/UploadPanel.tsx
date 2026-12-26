@@ -7,6 +7,7 @@ import {
   X,
 } from 'lucide-react'
 import { ApiError, errorReportUrl, getBatchProgress, uploadBatch } from '../api'
+import { countDataRows } from '../csv'
 import {
   cx,
   formatBytes,
@@ -14,7 +15,6 @@ import {
   formatElapsed,
   formatNumber,
   newIdempotencyKey,
-  sleep,
 } from '../format'
 import type { BatchProgress, BatchStatus, TenantId } from '../types'
 import { tenantName } from '../types'
@@ -76,27 +76,6 @@ async function inspectFile(file: File): Promise<{ rows: number; headerError: str
     }
   }
   return { rows: await countDataRows(file), headerError: null }
-}
-
-async function countDataRows(file: File): Promise<number> {
-  const chunkSize = 2 * 1024 * 1024
-  let newlines = 0
-  let lastByte = 0
-  for (let offset = 0; offset < file.size; offset += chunkSize) {
-    const buffer = new Uint8Array(
-      await file.slice(offset, offset + chunkSize).arrayBuffer(),
-    )
-    for (let i = 0; i < buffer.length; i++) {
-      if (buffer[i] === 10) newlines++
-    }
-    if (buffer.length > 0) lastByte = buffer[buffer.length - 1]
-    // Yield occasionally so large files don't freeze the UI thread.
-    if (offset % (chunkSize * 4) === 0) await sleep(0)
-  }
-  if (file.size === 0) return 0
-  const endsWithNewline = lastByte === 10 || lastByte === 13
-  // Subtract the header line.
-  return Math.max(0, newlines - 1 + (endsWithNewline ? 0 : 1))
 }
 
 function isTerminal(status: BatchStatus): boolean {
@@ -428,7 +407,7 @@ export function UploadPanel({ tenant, pushToast }: UploadPanelProps) {
       <SectionHeader
         eyebrow="01 · Ingestion"
         title="Batch upload & live progress"
-        description={`Stream a CSV of up to 500,000 rows into ${tenantName(tenant)}. Invalid rows are captured without failing the batch and every upload is protected by an idempotency key.`}
+        description={`Stream a payout CSV (up to 100 MB) into ${tenantName(tenant)}. Invalid rows are captured without failing the batch and every upload is protected by an idempotency key.`}
       />
 
       <div className="card upload-card">
