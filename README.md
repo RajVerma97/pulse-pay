@@ -40,9 +40,14 @@ Top bar and live overview (demo data loaded via
 
 ![Dashboard top](docs/screenshots/dashboard-top.png)
 
-Full operations console (overview, batch upload, payouts explorer, webhooks):
+Full operations console (overview, batch upload, payouts explorer, webhooks,
+stress lab):
 
 ![Dashboard full](docs/screenshots/dashboard-full.png)
+
+Webhooks panel (mock modes, delivery table, replay):
+
+![Webhooks panel](docs/screenshots/webhooks.png)
 
 ## Operations console
 
