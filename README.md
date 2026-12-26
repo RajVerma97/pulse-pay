@@ -44,10 +44,6 @@ Full operations console (overview, batch upload, payouts explorer, webhooks):
 
 ![Dashboard full](docs/screenshots/dashboard-full.png)
 
-Webhooks panel (mock modes, delivery table, replay):
-
-![Webhooks](docs/screenshots/webhooks.png)
-
 ## Operations console
 
 The frontend lives in [`frontend/`](./frontend) (React 19 + Vite 6 +
