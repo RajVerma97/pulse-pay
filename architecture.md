@@ -15,13 +15,17 @@ the work queue. Redis caches analytics.
   surrounding whitespace. Rows and progress commit together.
 - **Stale data:** `(tenant_id, external_ref)` is unique. Only a newer row can
   change a payout, and only while it is unpaid.
-- **Webhooks:** events are saved with the state change, signed with
-  HMAC-SHA256, and sent concurrently per tenant. A healthy tenant drains due
-  batches continuously; timeout is 5s, with 5 attempts and exponential backoff,
-  then FAILED until replayed. Only the oldest pending event per payout is
-  eligible at a time, so status changes arrive in order; replaying a superseded
-  event is rejected. The mock `delay` mode waits 10s, intentionally exceeding
-  the 5s timeout to exercise timeout/retry/failure behaviour.
+- **Webhooks:** events are saved with the state change and sent signed with
+  HMAC-SHA256 (`X-PulsePay-Signature` is the hex HMAC-SHA256 of
+  `<timestamp>.<payload>` using the tenant secret; requests also carry
+  `X-PulsePay-Event-ID` and `X-PulsePay-Timestamp`). A healthy tenant drains
+  due batches continuously, with at most 25 delivery attempts in flight.
+  Each attempt times out after 5s, is retried up to 5 attempts with
+  exponential backoff (2s, 4s, 8s, 16s), then the event is FAILED until
+  replayed. Only the oldest pending event per payout is eligible at a time,
+  so status changes arrive in order; replaying a superseded event is
+  rejected. The mock `delay` mode waits 10s, intentionally exceeding the
+  5s timeout to exercise timeout/retry/failure behaviour.
 - **Reads:** keyset pagination for payouts and webhook events; payout rows
   expose `settled_at` and the settlement failure `reason`. Analytics use
   settlement time (`payouts.settled_at`) and are cached in Redis, with
@@ -42,26 +46,31 @@ same-origin.
   throws `ApiError` with HTTP status/code; raw endpoints (`/health`, error CSV,
   `/metrics`, the `POST /mock-webhook/:tenantId` receiver) are handled outside
   that parser. Mock-mode `GET`/`PUT` endpoints use the standard envelope.
-- Live views poll stateless APIs: balance every 2s, readiness (`GET /health`)
-  every 5s, analytics every 10s, webhook events every 2s while visible, and
-  payouts every 3s. The sidebar shows the raw `/health` API, Postgres and Redis
-  states. Overview **Refresh** calls `/analytics?refresh=1` to bypass Redis.
-  Mock receiver modes are fetched on load and resynced every 10s, so API
-  restarts do not leave stale mode selections in the UI.
+- Live views poll stateless APIs: the total system balance every 2s; readiness
+  (`GET /health`, shown in the sidebar status card) every 5s; analytics every
+  10s; webhook events every 2s; payouts every 3s. The analytics, webhook
+  events, payouts and mock-mode polls only run while the tab is visible.
+  The sidebar status card shows the raw `/health` response plus Postgres and
+  Redis service states. Overview **Refresh** calls
+  `/analytics?refresh=1` to bypass the Redis cache.
 - Payout and webhook tables use keyset cursor pagination (`after`, `limit`).
   Each page request fetches `limit + 1` rows to detect whether a next page
   exists without opening an empty page on exact page-size counts. Webhook
-  status filtering is server-side, and all tab counts cover the same latest 100
-  events. Superseded failed events are labelled from the API's `superseded`
-  flag and cannot be replayed from the console; the API enforces the same rule.
+  status filtering is server-side, and all tab counts cover the same latest
+  100 events. Superseded failed events are labelled from the API's
+  `superseded` flag and cannot be replayed from the console; the API enforces
+  the same rule.
+- Mock receiver modes are fetched on load and resynced every 10s (while the
+  tab is visible), so API restarts do not leave stale mode selections in the
+  UI.
 - Upload validation mirrors backend constraints before submission: `.csv`
   extension, non-empty file, 100 MB file limit, required header (BOM/whitespace
   tolerant) and row count (quote-aware, non-blank CSV records). The API caps
   the file part at 100 MB while allowing a 105 MB multipart request for
-  headers/boundaries and streams it to disk; nginx matches that 105 MB
-  headroom so an oversized file still reaches the API's JSON `413
-  FILE_TOO_LARGE` response. `npm run lint` and `npm test` cover frontend lint
-  and unit tests (CSV row counting).
+  headers/boundaries and streams it to disk; nginx sets
+  `client_max_body_size 105m` to match that headroom so an oversized file
+  still reaches the API's JSON `413 FILE_TOO_LARGE` response. `npm run lint`
+  and `npm test` cover frontend lint and unit tests (CSV row counting).
 - The stress lab uses browser `Promise.all`; browser per-origin connection
   limits mean UI stress runs are not true OS-level concurrency tests.
   `scripts/verify.sh` covers full concurrent transfers and worker-kill
@@ -79,7 +88,8 @@ Tested by killing the worker during ingestion and settlement of 50,000 rows:
 every payout settled, with one debit each.
 
 ## Limitations
-- One worker only. Pagination relies on a single ingester inserting IDs in order.
+- One worker only. Keyset pagination uses the exclusive `id < after` cursor,
+  so it does not depend on a single ingester inserting IDs in order.
 - A crash during upload or after a batch finishes (before file cleanup) can
   leave an unused file behind; the mock receiver rejects stale event IDs but
   production receivers should still de-duplicate on `X-PulsePay-Event-ID` and

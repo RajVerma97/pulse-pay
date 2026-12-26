@@ -7,6 +7,15 @@ Redis, and a React operations console — all started with a single
 For backend design decisions, failure behaviour and scaling notes, see
 [`architecture.md`](./architecture.md).
 
+`.env` is optional: `docker-compose.yml` provides defaults for every
+environment variable. Copy `.env.example` to `.env` only if you want to
+override them (for example to change `PORT` or `FRONTEND_PORT`).
+
+## Prerequisites
+
+- Docker Desktop (with Compose v2) for the full stack.
+- Node.js (18+) if you want to run the frontend dev server locally.
+
 ## Quick start
 
 ```bash
@@ -87,18 +96,20 @@ npm test           # Vitest unit tests
 
 ## Prometheus metrics
 
-Both processes expose Prometheus text metrics on their own registries:
+Both processes expose the same `pulsepay_*` collectors (the metrics are
+registered in a shared package and incremented by whichever process handles
+the operation):
 
 ```bash
 curl -s http://localhost:8080/metrics  | grep '^pulsepay_'   # API
 curl -s http://localhost:9091/metrics  | grep '^pulsepay_'   # worker
 ```
 
-API metrics cover HTTP requests/latency and transfer outcomes. Worker metrics
-cover batch ingestion (batches, rows, row errors), settlement outcomes, webhook
-delivery attempts/latency, and the pending webhook backlog gauge. To scrape
-both with Prometheus, target `api:8080` and `worker:9090` inside the Compose
-network.
+The API additionally records HTTP request counts/latency and transfer
+outcomes. The worker additionally records batch ingestion (batches, rows,
+row errors), settlement outcomes, webhook delivery attempts/latency, and the
+pending webhook backlog gauge. To scrape both with Prometheus, target
+`api:8080` and `worker:9090` inside the Compose network.
 
 ## Sample CSV files
 
@@ -146,8 +157,9 @@ With the stack running and otherwise idle:
 
 It exercises idempotency, 50 opposing transfers, stale-row handling, killing
 the worker mid-ingestion and mid-settlement, and slow-vs-healthy tenant webhook
-isolation. Note that it moves test money and generates a large webhook backlog
-(50,000 payouts × 2 events) that can take the worker a long time to drain.
+isolation. Note that it moves test money and generates a large webhook
+backlog (50,000 payouts × 2 events); the script waits for that backlog to
+drain before the slow-vs-healthy tenant step.
 
 ## Project layout
 
