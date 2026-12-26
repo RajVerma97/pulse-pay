@@ -674,7 +674,7 @@ export function StressPanel({
             </div>
             <div className="fact-chip">
               <Clock size={13} />
-              <span>Cache TTL: 10s</span>
+              <span>Cache: Redis + single-flight</span>
             </div>
           </div>
 

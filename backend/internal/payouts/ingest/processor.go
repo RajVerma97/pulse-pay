@@ -109,11 +109,23 @@ func openCSV(path string) (*os.File, *csv.Reader, error) {
 		f.Close()
 		return nil, nil, fmt.Errorf("%w: %w", ErrInvalidHeader, err)
 	}
-	if !slices.Equal(header, csvHeader) {
+	normalized := normalizeHeader(header)
+	if !slices.Equal(normalized, csvHeader) {
 		f.Close()
-		return nil, nil, fmt.Errorf("%w: got %q, want %q", ErrInvalidHeader, header, csvHeader)
+		return nil, nil, fmt.Errorf("%w: got %q, want %q", ErrInvalidHeader, normalized, csvHeader)
 	}
 	return f, r, nil
+}
+
+func normalizeHeader(header []string) []string {
+	out := make([]string, len(header))
+	for i, field := range header {
+		if i == 0 {
+			field = strings.TrimPrefix(field, "\uFEFF")
+		}
+		out[i] = strings.TrimSpace(field)
+	}
+	return out
 }
 
 func (p *Processor) readRows(ctx context.Context, job Job, r *csv.Reader) error {

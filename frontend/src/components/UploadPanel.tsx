@@ -22,6 +22,7 @@ import { Badge, batchTone, SectionHeader, Spinner } from './ui'
 
 const STORAGE_KEY = 'pulsepay.batches.v1'
 const REQUIRED_HEADER = 'external_ref,recipient_account_id,amount_cents,updated_at'
+const MAX_UPLOAD_BYTES = 100 * 1024 * 1024
 
 interface StoredBatch {
   id: number
@@ -63,11 +64,15 @@ async function inspectFile(file: File): Promise<{ rows: number; headerError: str
   const headBuffer = await file.slice(0, 4096).arrayBuffer()
   const headText = new TextDecoder().decode(headBuffer)
   const firstLine = headText.split(/\r?\n/, 1)[0] ?? ''
-  const normalized = firstLine.replace(/^\uFEFF/, '').trim()
+  const normalized = firstLine
+    .replace(/^\uFEFF/, '')
+    .split(',')
+    .map((field) => field.trim())
+    .join(',')
   if (normalized !== REQUIRED_HEADER) {
     return {
       rows: 0,
-      headerError: `Invalid CSV header. Expected exactly: ${REQUIRED_HEADER}`,
+      headerError: `Invalid CSV header. Expected: ${REQUIRED_HEADER}`,
     }
   }
   return { rows: await countDataRows(file), headerError: null }
@@ -292,6 +297,16 @@ export function UploadPanel({ tenant, pushToast }: UploadPanelProps) {
       setMeta(null)
       setCounting(false)
       setFileError('This file is empty.')
+      setFileInputKey((k) => k + 1)
+      return
+    }
+    if (next.size > MAX_UPLOAD_BYTES) {
+      setFile(null)
+      setMeta(null)
+      setCounting(false)
+      setFileError(
+        `This file is ${formatBytes(next.size)}. Uploads are limited to 100 MB.`,
+      )
       setFileInputKey((k) => k + 1)
       return
     }

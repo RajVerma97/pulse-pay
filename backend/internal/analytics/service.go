@@ -30,14 +30,24 @@ func NewService(db *pgxpool.Pool, cache *redis.RedisCache, ttl time.Duration) *S
 	return &Service{db: db, cache: cache, ttl: ttl}
 }
 
-func (s *Service) Get(ctx context.Context, tenant string) (Summary, error) {
-	return redis.Remember(ctx, s.cache, "analytics:"+tenant, s.ttl,
-		func(ctx context.Context) (Summary, error) {
-			sum, err := s.repo.Summary(ctx, s.db, tenant)
-			if err != nil {
-				return sum, err
-			}
-			sum.TopRecipients, err = s.repo.TopRecipients(ctx, s.db, tenant)
+func (s *Service) Get(ctx context.Context, tenant string, refresh bool) (Summary, error) {
+	key := "analytics:" + tenant
+	load := func(ctx context.Context) (Summary, error) {
+		sum, err := s.repo.Summary(ctx, s.db, tenant)
+		if err != nil {
 			return sum, err
-		})
+		}
+		sum.TopRecipients, err = s.repo.TopRecipients(ctx, s.db, tenant)
+		return sum, err
+	}
+	if !refresh {
+		return redis.Remember(ctx, s.cache, key, s.ttl, load)
+	}
+
+	sum, err := load(ctx)
+	if err != nil {
+		return sum, err
+	}
+	_ = s.cache.Set(ctx, key, sum, s.ttl) // a cache failure isn't fatal
+	return sum, nil
 }

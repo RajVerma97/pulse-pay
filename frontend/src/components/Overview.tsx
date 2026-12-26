@@ -95,8 +95,8 @@ export function Overview({
           <h2>Last 24 hours at a glance</h2>
           <p>
             Settled volume, failure ratio and top recipients for{' '}
-            <strong>{tenantName(tenant)}</strong>. Cached in Redis for 10 seconds and
-            auto-refreshed so dashboards stay fast under load.
+            <strong>{tenantName(tenant)}</strong>. Cached in Redis and auto-refreshed
+            so dashboards stay fast under load; Refresh recomputes immediately.
           </p>
         </div>
         <div className="section-actions">
@@ -218,7 +218,7 @@ export function Overview({
             <strong>{formatNumber(top.length)}</strong> recipients in top-10 window
           </span>
           <span className="dot-sep" />
-          <span>Redis cached · 10s TTL</span>
+          <span>Redis cached · manual Refresh bypasses cache</span>
         </div>
       ) : null}
     </section>

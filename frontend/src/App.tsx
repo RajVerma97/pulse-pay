@@ -62,7 +62,7 @@ export default function App() {
     return () => window.clearInterval(id)
   }, [refreshBalance])
 
-  // ----- Tenant analytics (cached server-side 10s) -----
+  // ----- Tenant analytics (cached server-side) -----
   const [analytics, setAnalytics] = useState<AnalyticsSummary | null>(null)
   const [analyticsLoading, setAnalyticsLoading] = useState(true)
   const [analyticsRefreshing, setAnalyticsRefreshing] = useState(false)
@@ -75,7 +75,7 @@ export default function App() {
       const req = ++analyticsReq.current
       if (options?.manual) setAnalyticsRefreshing(true)
       try {
-        const data = await getAnalytics(tenant)
+        const data = await getAnalytics(tenant, { refresh: options?.manual })
         if (req !== analyticsReq.current) return
         setAnalytics(data)
         setAnalyticsError(null)

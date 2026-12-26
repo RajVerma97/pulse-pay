@@ -60,8 +60,12 @@ export function getTotalBalance(): Promise<BalanceResponse> {
   return request<BalanceResponse>('/balance/total', { cache: 'no-store' })
 }
 
-export function getAnalytics(tenant: TenantId): Promise<AnalyticsSummary> {
-  return request<AnalyticsSummary>(`/tenants/${tenant}/analytics`, { cache: 'no-store' })
+export function getAnalytics(
+  tenant: TenantId,
+  options: { refresh?: boolean } = {},
+): Promise<AnalyticsSummary> {
+  const query = options.refresh ? '?refresh=1' : ''
+  return request<AnalyticsSummary>(`/tenants/${tenant}/analytics${query}`, { cache: 'no-store' })
 }
 
 export function listPayouts(tenant: TenantId, after: number, limit: number): Promise<PayoutItem[]> {
