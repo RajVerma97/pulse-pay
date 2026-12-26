@@ -41,13 +41,16 @@ proxies `/api/*` to `api:8080`, keeping the browser same-origin.
   time). Invalid rows never fail the batch; download them as an error CSV.
   Upload history is kept in `localStorage` and progress resumes after a reload.
 - **Payouts explorer** — keyset-paginated table (`after` cursor, 25/50/100 rows
-  per page, ascending by ID) with live status badges.
+  per page, ascending by ID) with live status badges and failure reasons.
 - **Webhooks** — per-tenant mock receiver switch (`200 OK` / `500 Error` /
   `10s Delay`, synced from the API on load and every 10s), keyset-paginated
   delivery table (newest first, 25/50/100 rows per page, server-side status
   filters), latency and attempt counts, last error, and **Replay** for the
-  latest failed event per payout. Superseded failed events are labelled and
-  rejected by the API with `409 EVENT_SUPERSEDED`.
+  latest failed event per payout. Superseded failed events are labelled from
+  the API's `superseded` flag and rejected by the API with `409
+  EVENT_SUPERSEDED`. The `10s Delay` mode is intentionally longer than the 5s
+  delivery timeout, so delayed attempts time out, retry and eventually fail
+  rather than succeeding slowly.
 - **Stress lab** — one-click demonstrations of the concurrency requirements:
   1. **50 concurrent opposing transfers** — 25 each way with unique idempotency
      keys, reporting success/fail counts and verifying total system balance is
@@ -56,9 +59,10 @@ proxies `/api/*` to `api:8080`, keeping the browser same-origin.
      p50/p95/p99/max latency and a latency histogram.
   3. **Webhook burst (slow vs healthy tenant)** — warns if either tenant
      already has pending events, temporarily switches one tenant to 10s delay
-     and the other to 200 OK, uploads batches to both, and compares deliveries,
-     pending events, attempts and latency in real time. The tenants' previous
-     mock modes are restored when the run finishes or is stopped.
+     (past the 5s delivery timeout, so its attempts time out and retry) and the
+     other to 200 OK, uploads batches to both, and compares deliveries, pending
+     events, attempts and latency in real time. The tenants' previous mock
+     modes are restored when the run finishes or is stopped.
 
   UI stress actions issue requests with browser `Promise.all`, so browser
   per-origin connection limits apply; `./scripts/verify.sh` is the true
@@ -77,6 +81,8 @@ cd frontend
 npm install
 npm run dev        # http://localhost:5173, proxies /api -> localhost:8080
 npm run build      # tsc --noEmit && vite build
+npm run lint       # ESLint
+npm test           # Vitest unit tests
 ```
 
 ## Prometheus metrics
@@ -172,10 +178,13 @@ responses: `GET /health`, the error CSV download, `GET /metrics`, and the
 | `POST` | `/tenants/:id/payout-batches` | `multipart/form-data` `file`; requires `Idempotency-Key`; max 100 MB; returns `202 {id}` |
 | `GET` | `/tenants/:id/payout-batches/:batchId` | Ingestion progress (`status`, `rows_processed`, `error_count`) |
 | `GET` | `/tenants/:id/payout-batches/:batchId/errors` | Raw error CSV download |
-| `GET` | `/tenants/:id/payouts?after=&limit=` | Keyset-paginated payouts, ascending by ID |
+| `GET` | `/tenants/:id/payouts?after=&limit=` | Keyset-paginated payouts, ascending by ID; includes `settled_at` and failure `reason` |
 | `GET` | `/tenants/:id/analytics` | 24h volume, failure rate, top recipients (Redis cached); `?refresh=1` bypasses and refreshes the cache |
-| `GET` | `/tenants/:id/webhook-events?status=&after=&limit=` | Keyset-paginated events, newest first, optional status filter |
+| `GET` | `/tenants/:id/webhook-events?status=&after=&limit=` | Keyset-paginated events, newest first, optional status filter; each event includes `superseded` |
 | `POST` | `/tenants/:id/webhook-events/:eventId/replay` | Requeue the latest failed event per payout; `409 EVENT_SUPERSEDED` / `EVENT_NOT_FAILED` when not replayable |
 | `GET` | `/mock-webhook/:tenantId/mode` | Read mock receiver mode (defaults to `ok`) |
 | `PUT` | `/mock-webhook/:tenantId/mode` | Set mock receiver mode: `ok`, `error`, `delay` |
 | `GET` | `/metrics` | Prometheus metrics (API process; worker exposes its own on port `9090`) |
+
+Tenant-scoped endpoints, including mock-mode management, return
+`404 TENANT_NOT_FOUND` for an unknown tenant/account ID.
