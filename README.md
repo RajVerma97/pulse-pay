@@ -122,6 +122,13 @@ row errors), settlement outcomes, webhook delivery attempts/latency, and the
 pending webhook backlog gauge. To scrape both with Prometheus, target
 `api:8080` and `worker:9090` inside the Compose network.
 
+## Logging
+
+Both processes emit structured logs via [zap](https://github.com/uber-go/zap):
+JSON by default, or console. Configure with `LOG_LEVEL`
+(`debug`, `info`, `warn`, `error`; default `info`) and `LOG_FORMAT`
+(`json`, `console`; default `json`).
+
 ## Sample CSV files
 
 Ready-to-upload files for exercising the console end to end:
