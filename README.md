@@ -5,7 +5,7 @@ Redis, and a React operations console — all started with a single
 `docker compose up --build`.
 
 For backend design decisions, failure behaviour and scaling notes, see
-[`architecture.md`](./architecture.md).
+[`ARCHITECTURE.md`](./ARCHITECTURE.md).
 
 `.env` is optional: `docker-compose.yml` provides defaults for every
 environment variable. Copy `.env.example` to `.env` only if you want to
@@ -265,7 +265,7 @@ samples/               Demo CSV files and step-by-step walkthrough
 scripts/               verify.sh backend checks, reset-dev.sh data reset
 docs/                  Screenshots for the README
 docker-compose.yml
-architecture.md
+ARCHITECTURE.md
 ```
 
 ## API quick reference
