@@ -33,6 +33,17 @@ docker compose up --build
 Seeded tenants: **FoodFast** (`foodfast`) and **ShopKart** (`shopkart`).
 Seeded accounts: `foodfast`, `shopkart`, `alice`, `bob`, `platform_fee_escrow`.
 
+## Screenshots
+
+Top bar and live overview (demo data loaded via
+[`samples/demo-payouts.csv`](./samples/demo-payouts.csv)):
+
+![Dashboard top](docs/screenshots/dashboard-top.png)
+
+Full operations console (overview, batch upload, payouts explorer, webhooks):
+
+![Dashboard full](docs/screenshots/dashboard-full.png)
+
 ## Operations console
 
 The frontend lives in [`frontend/`](./frontend) (React 19 + Vite 6 +
@@ -171,6 +182,7 @@ frontend/         React + Vite + TypeScript operations console
   nginx.conf      Static serving + /api reverse proxy
 samples/          Demo CSV files and step-by-step walkthrough
 scripts/          verify.sh backend checks, reset-dev.sh data reset
+docs/            Screenshots for the README
 docker-compose.yml
 architecture.md
 ```
