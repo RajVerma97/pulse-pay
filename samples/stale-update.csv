@@ -1,0 +1,6 @@
+external_ref,recipient_account_id,amount_cents,updated_at
+stale-0001,alice,100,2026-12-25T10:00:00Z
+stale-0001,alice,200,2026-12-25T09:00:00Z
+stale-0002,bob,300,2026-12-25T09:00:00Z
+stale-0002,bob,400,2026-12-25T10:00:00Z
+stale-0003,alice,500,2026-12-25T10:00:00Z

@@ -1,0 +1,6 @@
+external_ref,recipient_account_id,amount_cents,updated_at
+edge-fee-0001,alice,1,2026-12-25T09:00:00Z
+edge-fee-0002,bob,99,2026-12-25T09:00:00Z
+edge-fee-0003,alice,100,2026-12-25T09:00:00Z
+edge-fee-0004,bob,101,2026-12-25T09:00:00Z
+edge-self-0001,foodfast,500,2026-12-25T09:00:00Z

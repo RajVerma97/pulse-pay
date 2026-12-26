@@ -31,20 +31,23 @@ TypeScript, no UI framework). In production nginx serves the static build and
 proxies `/api/*` to `api:8080`, keeping the browser same-origin.
 
 - **Overview** — 24h settled volume, failure rate, top recipient and top
-  recipients bars per tenant. Auto-refreshes every 10s with a manual refresh
-  button.
+  recipients bars per tenant. Auto-refreshes every 10s; manual **Refresh**
+  bypasses the Redis cache and recomputes immediately.
 - **Batch ingestion** — upload a payout CSV (`external_ref`,
-  `recipient_account_id`, `amount_cents`, `updated_at`), header and row count
-  validated client-side, then stream live ingestion progress (`rows_processed`,
-  errors, rolling throughput, elapsed time). Invalid rows never fail the batch;
-  download them as an error CSV. Upload history is kept in `localStorage` and
-  progress resumes after a reload.
+  `recipient_account_id`, `amount_cents`, `updated_at`) up to 100 MB, with
+  client-side size, header and row-count validation (UTF-8 BOM and header
+  whitespace are accepted by both client and worker), then stream live
+  ingestion progress (`rows_processed`, errors, rolling throughput, elapsed
+  time). Invalid rows never fail the batch; download them as an error CSV.
+  Upload history is kept in `localStorage` and progress resumes after a reload.
 - **Payouts explorer** — keyset-paginated table (`after` cursor, 25/50/100 rows
-  per page) with live status badges.
+  per page, ascending by ID) with live status badges.
 - **Webhooks** — per-tenant mock receiver switch (`200 OK` / `500 Error` /
-  `10s Delay`), live delivery table filtered server-side by status, latency and
-  attempt counts, last error, and a **Replay** action for permanently failed
-  events.
+  `10s Delay`, synced from the API on load and every 10s), keyset-paginated
+  delivery table (newest first, 25/50/100 rows per page, server-side status
+  filters), latency and attempt counts, last error, and **Replay** for the
+  latest failed event per payout. Superseded failed events are labelled and
+  rejected by the API with `409 EVENT_SUPERSEDED`.
 - **Stress lab** — one-click demonstrations of the concurrency requirements:
   1. **50 concurrent opposing transfers** — 25 each way with unique idempotency
      keys, reporting success/fail counts and verifying total system balance is
@@ -54,6 +57,11 @@ proxies `/api/*` to `api:8080`, keeping the browser same-origin.
   3. **Webhook burst (slow vs healthy tenant)** — switches one tenant to 10s
      delay and the other to 200 OK, uploads batches to both, and compares
      deliveries, pending events, attempts and latency in real time.
+
+  UI stress actions issue requests with browser `Promise.all`, so browser
+  per-origin connection limits apply; `./scripts/verify.sh` is the true
+  full-concurrency check. Run the webhook burst from a clean/reset state so an
+  existing pending backlog does not distort the comparison.
 
 The top bar always shows the **Total System Balance**, polled every 2s, and the
 active tenant switch (sidebar navigation follows the visible section).
@@ -94,8 +102,13 @@ Ready-to-upload files for exercising the console end to end:
 - [`samples/webhook-failure.csv`](./samples/webhook-failure.csv) — 4 rows to
   upload while a tenant is in 500 Error mode, producing retries and FAILED
   events to Replay.
+- [`samples/stale-update.csv`](./samples/stale-update.csv) — 5 rows with
+  duplicate refs to test newer/older `updated_at` handling and idempotent
+  re-upload.
+- [`samples/edge-cases.csv`](./samples/edge-cases.csv) — 5 rows for fee-rounding
+  boundaries and self-recipient failure (upload to FoodFast).
 - [`samples/large-batch.csv`](./samples/large-batch.csv) — optional 6,000-row
-  batch for multi-chunk ingestion and throughput testing.
+  batch for multi-chunk ingestion, pagination and webhook backlog testing.
 
 See [`samples/README.md`](./samples/README.md) for exact expected results,
 timings and a step-by-step walkthrough.
@@ -111,8 +124,9 @@ uploaded files, and restore the seeded account balances:
 
 This stops the API and worker while truncating tables, resets IDs to 1, clears
 the uploads volume and restarts both services (which also resets mock webhook
-modes to `200 OK`). In the browser, click **Clear history** under *Recent
-batches* in the Batch ingestion panel if old local batch entries remain.
+modes to `200 OK`; the console resyncs modes from the API within 10s). In the
+browser, click **Clear history** under *Recent batches* in the Batch ingestion
+panel if old local batch entries remain.
 
 ## Backend smoke test
 
@@ -135,6 +149,7 @@ frontend/         React + Vite + TypeScript operations console
   src/api.ts      Typed API client (envelope parsing, ApiError)
   src/components/ Overview, UploadPanel, PayoutsPanel, WebhooksPanel, StressPanel
   nginx.conf      Static serving + /api reverse proxy
+samples/          Demo CSV files and step-by-step walkthrough
 scripts/          verify.sh backend checks, reset-dev.sh data reset
 docker-compose.yml
 architecture.md
@@ -142,19 +157,23 @@ architecture.md
 
 ## API quick reference
 
-All success responses use `{ "success": true, "data": ... }`; errors use
-`{ "success": false, "error": { "code", "message" } }`.
+Standard JSON responses use `{ "success": true, "data": ... }` and errors use
+`{ "success": false, "error": { "code", "message" } }`. Exceptions are raw
+responses: `GET /health`, the error CSV download, `GET /metrics`, and the
+`POST /mock-webhook/:tenantId` receiver status.
 
 | Method | Path | Notes |
 | --- | --- | --- |
+| `GET` | `/health` | Raw readiness JSON `{status,postgres,redis}`; `503` if Postgres or Redis is unavailable |
 | `GET` | `/balance/total` | Sum of all account balances |
 | `POST` | `/transfers` | Requires `Idempotency-Key`; `{from_account,to_account,amount_cents}` |
-| `POST` | `/tenants/:id/payout-batches` | `multipart/form-data` `file`; requires `Idempotency-Key`; returns `202 {id}` |
+| `POST` | `/tenants/:id/payout-batches` | `multipart/form-data` `file`; requires `Idempotency-Key`; max 100 MB; returns `202 {id}` |
 | `GET` | `/tenants/:id/payout-batches/:batchId` | Ingestion progress (`status`, `rows_processed`, `error_count`) |
-| `GET` | `/tenants/:id/payout-batches/:batchId/errors` | Error CSV download |
-| `GET` | `/tenants/:id/payouts?after=&limit=` | Keyset-paginated payouts |
-| `GET` | `/tenants/:id/analytics` | 24h volume, failure rate, top recipients (Redis cached) |
-| `GET` | `/tenants/:id/webhook-events?status=` | Latest events, optional status filter |
-| `POST` | `/tenants/:id/webhook-events/:eventId/replay` | Requeue a failed event |
+| `GET` | `/tenants/:id/payout-batches/:batchId/errors` | Raw error CSV download |
+| `GET` | `/tenants/:id/payouts?after=&limit=` | Keyset-paginated payouts, ascending by ID |
+| `GET` | `/tenants/:id/analytics` | 24h volume, failure rate, top recipients (Redis cached); `?refresh=1` bypasses and refreshes the cache |
+| `GET` | `/tenants/:id/webhook-events?status=&after=&limit=` | Keyset-paginated events, newest first, optional status filter |
+| `POST` | `/tenants/:id/webhook-events/:eventId/replay` | Requeue the latest failed event per payout; `409 EVENT_SUPERSEDED` / `EVENT_NOT_FAILED` when not replayable |
+| `GET` | `/mock-webhook/:tenantId/mode` | Read mock receiver mode (defaults to `ok`) |
 | `PUT` | `/mock-webhook/:tenantId/mode` | Set mock receiver mode: `ok`, `error`, `delay` |
 | `GET` | `/metrics` | Prometheus metrics (API process; worker exposes its own on port `9090`) |
