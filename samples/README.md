@@ -151,7 +151,7 @@ Expected:
   **2¢** in total.
 - **10 events** total after settlement.
 - If run on its own clean database: analytics volume **$3.01**, failure rate
-  **20%**, top recipients `alice $1.00`, `bob $1.99`.
+  **20%**, top recipients `bob $2.00`, `alice $1.01` (gross settled amounts).
 - On **ShopKart**, `edge-self-0001` would not be a self-recipient because the
   recipient is `foodfast` (a different valid account), so use FoodFast for this
   check.
