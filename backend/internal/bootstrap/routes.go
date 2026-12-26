@@ -16,6 +16,6 @@ func (a *App) registerRoutes(router *gin.Engine) {
 	router.GET("/metrics", gin.WrapH(metrics.Handler()))
 	wallets.RegisterRoutes(router, handlers.Wallet)
 	payouts.RegisterRoutes(router, handlers.Payout)
-	webhooks.RegisterRoutes(router, handlers.Webhook, &webhooks.Mock{})
+	webhooks.RegisterRoutes(router, handlers.Webhook, webhooks.NewMock(a.DB))
 	analytics.RegisterRoutes(router, handlers.Analytics)
 }

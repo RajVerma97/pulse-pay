@@ -42,7 +42,7 @@ func (s *Sender) Run(ctx context.Context) {
 	defer wg.Wait()
 	lastPending := time.Time{}
 	for {
-		if time.Since(lastPending) >= 30*time.Second {
+		if time.Since(lastPending) >= pendingRefresh {
 			if count, err := s.repo.CountPending(ctx, s.db); err == nil {
 				metrics.WebhookPendingEvents.Set(float64(count))
 			} else if ctx.Err() == nil {

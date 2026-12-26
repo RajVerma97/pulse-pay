@@ -77,5 +77,12 @@ func (s *Service) BatchErrors(ctx context.Context, id int64) (pgx.Rows, error) {
 }
 
 func (s *Service) ListPayouts(ctx context.Context, tenant string, after int64, limit int) ([]PayoutItem, error) {
+	exists, err := s.repo.TenantExists(ctx, s.db, tenant)
+	if err != nil {
+		return nil, err
+	}
+	if !exists {
+		return nil, ErrTenantNotFound
+	}
 	return s.repo.ListPayouts(ctx, s.db, tenant, after, limit)
 }

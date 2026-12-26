@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/RajVerma97/pulse-pay/internal/tenancy"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -20,11 +21,7 @@ func (Repo) CreateBatch(ctx context.Context, tx pgx.Tx, tenantID, path string) (
 }
 
 func (Repo) TenantExists(ctx context.Context, db *pgxpool.Pool, tenant string) (bool, error) {
-	var exists bool
-	if err := db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM accounts WHERE id = $1)`, tenant).Scan(&exists); err != nil {
-		return false, fmt.Errorf("check tenant: %w", err)
-	}
-	return exists, nil
+	return tenancy.Exists(ctx, db, tenant)
 }
 
 func (Repo) TenantExistsTx(ctx context.Context, tx pgx.Tx, tenant string) (bool, error) {
@@ -55,7 +52,8 @@ func (Repo) BatchErrors(ctx context.Context, db *pgxpool.Pool, id int64) (pgx.Ro
 }
 
 func (Repo) ListPayouts(ctx context.Context, db *pgxpool.Pool, tenant string, after int64, limit int) ([]PayoutItem, error) {
-	rows, err := db.Query(ctx, `SELECT id, external_ref, recipient_account_id, amount_cents, status
+	rows, err := db.Query(ctx, `SELECT id, external_ref, recipient_account_id, amount_cents, status,
+			reason, settled_at
 		FROM payouts WHERE tenant_id = $1 AND id > $2 ORDER BY id LIMIT $3`, tenant, after, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list payouts: %w", err)

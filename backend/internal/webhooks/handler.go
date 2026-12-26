@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"github.com/RajVerma97/pulse-pay/internal/httpx"
+	"github.com/RajVerma97/pulse-pay/internal/tenancy"
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -16,7 +17,23 @@ type Handler struct {
 
 func NewHandler(db *pgxpool.Pool) *Handler { return &Handler{db: db} }
 
+func (h *Handler) requireTenant(c *gin.Context) bool {
+	exists, err := tenancy.Exists(c.Request.Context(), h.db, c.Param("id"))
+	if err != nil {
+		httpx.FailureResponse(c, err)
+		return false
+	}
+	if !exists {
+		httpx.FailureResponse(c, ErrTenantNotFound)
+		return false
+	}
+	return true
+}
+
 func (h *Handler) List(c *gin.Context) {
+	if !h.requireTenant(c) {
+		return
+	}
 	after, err := strconv.ParseInt(c.DefaultQuery("after", "0"), 10, 64)
 	if err != nil || after < 0 {
 		httpx.WriteError(c, http.StatusBadRequest, "BAD_REQUEST", "invalid after")
@@ -51,6 +68,9 @@ func validStatus(status string) bool {
 }
 
 func (h *Handler) Replay(c *gin.Context) {
+	if !h.requireTenant(c) {
+		return
+	}
 	id, err := strconv.ParseInt(c.Param("eventId"), 10, 64)
 	if err != nil {
 		httpx.FailureResponse(c, ErrEventNotFound)

@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/RajVerma97/pulse-pay/internal/httpx"
+	"github.com/RajVerma97/pulse-pay/internal/tenancy"
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const (
@@ -19,9 +21,28 @@ const (
 )
 
 type Mock struct {
+	db        *pgxpool.Pool
 	modes     sync.Map // tenant -> mode
 	mu        sync.Mutex
 	lastEvent map[int64]int64 // payout_id -> highest delivered event id
+}
+
+func NewMock(db *pgxpool.Pool) *Mock { return &Mock{db: db} }
+
+func (m *Mock) requireTenant(c *gin.Context) bool {
+	if m.db == nil {
+		return true
+	}
+	exists, err := tenancy.Exists(c.Request.Context(), m.db, c.Param("tenantId"))
+	if err != nil {
+		httpx.FailureResponse(c, err)
+		return false
+	}
+	if !exists {
+		httpx.FailureResponse(c, ErrTenantNotFound)
+		return false
+	}
+	return true
 }
 
 func validMockMode(mode string) bool {
@@ -85,10 +106,16 @@ func (m *Mock) record(payoutID, eventID int64) bool {
 }
 
 func (m *Mock) GetMode(c *gin.Context) {
+	if !m.requireTenant(c) {
+		return
+	}
 	httpx.SuccessResponse(c, http.StatusOK, gin.H{"mode": m.mode(c.Param("tenantId"))})
 }
 
 func (m *Mock) SetMode(c *gin.Context) {
+	if !m.requireTenant(c) {
+		return
+	}
 	var req struct {
 		Mode string `json:"mode"`
 	}

@@ -25,12 +25,13 @@ type Event struct {
 
 // EventView is an event as the API returns it.
 type EventView struct {
-	ID        int64           `json:"id"`
-	Payload   json.RawMessage `json:"payload"`
-	Status    Status          `json:"status"`
-	Attempts  int             `json:"attempts"`
-	LastError string          `json:"last_error"`
-	LatencyMS *int            `json:"latency_ms"`
+	ID         int64           `json:"id"`
+	Payload    json.RawMessage `json:"payload"`
+	Status     Status          `json:"status"`
+	Attempts   int             `json:"attempts"`
+	LastError  string          `json:"last_error"`
+	LatencyMS  *int            `json:"latency_ms"`
+	Superseded bool            `json:"superseded"`
 }
 
 // inOrderClause makes only the oldest still-pending event for a payout
@@ -56,7 +57,11 @@ const latestClause = `
 // List returns a page of a tenant's events, newest first. An empty status
 // means all statuses; after is the exclusive keyset cursor for pagination.
 func (Repo) List(ctx context.Context, db *pgxpool.Pool, tenant, status string, after int64, limit int) ([]EventView, error) {
-	rows, err := db.Query(ctx, `SELECT e.id, e.payload, e.status, e.attempts, e.last_error, e.latency_ms
+	rows, err := db.Query(ctx, `SELECT e.id, e.payload, e.status, e.attempts, e.last_error, e.latency_ms,
+			EXISTS (
+				SELECT 1 FROM webhook_events newer
+				WHERE newer.payout_id = e.payout_id AND newer.id > e.id
+			) AS superseded
 		FROM webhook_events e
 		WHERE e.tenant_id = $1
 			AND ($2 = '' OR e.status = $2)

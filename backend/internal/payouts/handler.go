@@ -20,7 +20,10 @@ import (
 	"go.uber.org/zap"
 )
 
-const maxUploadBytes = 100 << 20 // 100 MB
+const (
+	maxUploadBytes        = 100 << 20              // 100 MB uploaded file cap
+	maxUploadRequestBytes = maxUploadBytes + 5<<20 // multipart overhead headroom
+)
 
 type Handler struct {
 	service   *Service
@@ -89,7 +92,7 @@ func (h *Handler) Upload(c *gin.Context) {
 
 // saveFile streams the "file" part to disk, so memory use stays flat.
 func (h *Handler) saveFile(c *gin.Context) (path, hash string, err error) {
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxUploadBytes)
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxUploadRequestBytes)
 	reader, err := c.Request.MultipartReader()
 	if err != nil {
 		return "", "", fmt.Errorf("%w: %w", ErrInvalidUpload, err)
@@ -113,7 +116,9 @@ func (h *Handler) saveFile(c *gin.Context) (path, hash string, err error) {
 			return "", "", fmt.Errorf("create upload temp file: %w", err)
 		}
 		sum := sha256.New()
-		_, copyErr := io.Copy(io.MultiWriter(f, sum), part)
+		// Cap the file part itself so multipart boundaries and headers don't
+		// reduce the usable 100 MB limit.
+		n, copyErr := io.Copy(io.MultiWriter(f, sum), io.LimitReader(part, maxUploadBytes+1))
 		closeErr := f.Close()
 		if copyErr != nil || closeErr != nil {
 			os.Remove(f.Name())
@@ -125,6 +130,10 @@ func (h *Handler) saveFile(c *gin.Context) (path, hash string, err error) {
 				return "", "", fmt.Errorf("%w: %w", ErrInvalidUpload, copyErr)
 			}
 			return "", "", fmt.Errorf("close upload temp file: %w", closeErr)
+		}
+		if n > maxUploadBytes {
+			os.Remove(f.Name())
+			return "", "", ErrFileTooLarge
 		}
 		return f.Name(), hex.EncodeToString(sum.Sum(nil)), nil
 	}
@@ -140,6 +149,15 @@ func (h *Handler) findBatch(c *gin.Context) (BatchProgress, bool) {
 		err = pgx.ErrNoRows
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
+		exists, existsErr := h.service.TenantExists(c.Request.Context(), c.Param("id"))
+		if existsErr != nil {
+			httpx.FailureResponse(c, existsErr)
+			return b, false
+		}
+		if !exists {
+			httpx.FailureResponse(c, ErrTenantNotFound)
+			return b, false
+		}
 		httpx.WriteError(c, http.StatusNotFound, "NOT_FOUND", "batch not found")
 		return b, false
 	}
@@ -189,7 +207,7 @@ func (h *Handler) ErrorReport(c *gin.Context) {
 // List returns a page of a tenant's payouts, starting after the given ID.
 func (h *Handler) List(c *gin.Context) {
 	after, err := strconv.ParseInt(c.DefaultQuery("after", "0"), 10, 64)
-	if err != nil {
+	if err != nil || after < 0 {
 		httpx.WriteError(c, http.StatusBadRequest, "BAD_REQUEST", "invalid after")
 		return
 	}

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/RajVerma97/pulse-pay/internal/redis"
+	"github.com/RajVerma97/pulse-pay/internal/tenancy"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -31,6 +32,13 @@ func NewService(db *pgxpool.Pool, cache *redis.RedisCache, ttl time.Duration) *S
 }
 
 func (s *Service) Get(ctx context.Context, tenant string, refresh bool) (Summary, error) {
+	exists, err := tenancy.Exists(ctx, s.db, tenant)
+	if err != nil {
+		return Summary{}, err
+	}
+	if !exists {
+		return Summary{}, tenancy.ErrNotFound
+	}
 	key := "analytics:" + tenant
 	load := func(ctx context.Context) (Summary, error) {
 		sum, err := s.repo.Summary(ctx, s.db, tenant)

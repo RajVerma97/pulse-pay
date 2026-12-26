@@ -87,7 +87,8 @@ func (s *Settler) settleNext(ctx context.Context) error {
 		}
 	}
 
-	if _, err := tx.Exec(ctx, `UPDATE payouts SET status = $1, settled_at = now() WHERE id = $2`, status, id); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE payouts SET status = $1, settled_at = now(), reason = $2 WHERE id = $3`,
+		status, string(reason), id); err != nil {
 		return fmt.Errorf("update payout %d status: %w", id, err)
 	}
 	event := map[string]any{
