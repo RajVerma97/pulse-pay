@@ -416,10 +416,10 @@ export function UploadPanel({ tenant, pushToast }: UploadPanelProps) {
   const errorCount = progress?.error_count ?? activeBatch?.errorCount ?? 0
   const totalRows = activeBatch?.totalRows ?? null
   const pct =
-    totalRows && totalRows > 0
-      ? Math.min(100, (rowsProcessed / totalRows) * 100)
-      : status === 'COMPLETED'
-        ? 100
+    status === 'COMPLETED'
+      ? 100
+      : totalRows && totalRows > 0
+        ? Math.min(100, (rowsProcessed / totalRows) * 100)
         : 0
   const uploadingIdle = !file || !meta || counting || !!fileError
 
@@ -597,7 +597,11 @@ export function UploadPanel({ tenant, pushToast }: UploadPanelProps) {
                       : 'Batch failed'}
               </span>
               <span className="mono">
-                {totalRows ? `${pct.toFixed(1)}%` : `${formatNumber(rowsProcessed)} rows`}
+                {status === 'COMPLETED'
+                  ? '100.0%'
+                  : totalRows
+                    ? `${pct.toFixed(1)}%`
+                    : `${formatNumber(rowsProcessed)} rows`}
               </span>
             </div>
             <div

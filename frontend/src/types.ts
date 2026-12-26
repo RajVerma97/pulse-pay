@@ -78,6 +78,12 @@ export interface BalanceResponse {
   total_balance_cents: number
 }
 
+export interface HealthResponse {
+  status: 'ok' | 'unavailable'
+  postgres: 'ok' | 'down'
+  redis: 'ok' | 'down'
+}
+
 export interface UploadResponse {
   id: number
 }

@@ -67,6 +67,7 @@ export function WebhooksPanel({
   pushToast,
 }: WebhooksPanelProps) {
   const [pageEvents, setPageEvents] = useState<WebhookEvent[]>([])
+  const [hasMore, setHasMore] = useState(false)
   const [latestEvents, setLatestEvents] = useState<WebhookEvent[]>([])
   const [filteredLatest, setFilteredLatest] = useState<{ filter: FilterStatus; count: number }>({
     filter: 'ALL',
@@ -95,20 +96,18 @@ export function WebhooksPanel({
         // Page events are filtered and paged server-side with a keyset cursor
         // (newest first, id < after). The latest 100 are also fetched so the
         // status tabs can show recent counts regardless of the current page.
+        // The page request asks for one extra row to detect a next page.
         const latestPromise = listWebhookEvents(tenant, { limit: 100 })
         const filteredLatestPromise =
           filter === 'ALL'
             ? latestPromise
             : listWebhookEvents(tenant, { status: filter, limit: 100 })
-        const pagePromise =
-          filter === 'ALL' && after === 0 && limit === 100
-            ? latestPromise
-            : listWebhookEvents(tenant, {
-                status: filter === 'ALL' ? '' : filter,
-                after,
-                limit,
-              })
-        const [latest, latestForFilter, page] = await Promise.all([
+        const pagePromise = listWebhookEvents(tenant, {
+          status: filter === 'ALL' ? '' : filter,
+          after,
+          limit: limit + 1,
+        })
+        const [latest, latestForFilter, pageData] = await Promise.all([
           latestPromise,
           filteredLatestPromise,
           pagePromise,
@@ -116,7 +115,8 @@ export function WebhooksPanel({
         if (req !== reqRef.current) return
         setLatestEvents(latest)
         setFilteredLatest({ filter, count: latestForFilter.length })
-        setPageEvents(page)
+        setPageEvents(pageData.slice(0, limit))
+        setHasMore(pageData.length > limit)
         setError(null)
         setUpdatedAt(Date.now())
       } catch (err: unknown) {
@@ -135,6 +135,7 @@ export function WebhooksPanel({
   useEffect(() => {
     setLoading(true)
     setPageEvents([])
+    setHasMore(false)
     void load(true)
   }, [load])
 
@@ -171,7 +172,6 @@ export function WebhooksPanel({
   }, [latestEvents, pageEvents])
 
   const visible = pageEvents
-  const hasMore = pageEvents.length === limit
 
   function handleFilterChange(next: FilterStatus) {
     if (next === filter) return

@@ -18,6 +18,7 @@ export function PayoutsPanel({ tenant }: { tenant: TenantId }) {
   const [limit, setLimit] = useState(25)
   const [cursorStack, setCursorStack] = useState<number[]>([0])
   const [items, setItems] = useState<PayoutItem[]>([])
+  const [hasMore, setHasMore] = useState(false)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -33,9 +34,11 @@ export function PayoutsPanel({ tenant }: { tenant: TenantId }) {
       else setLoading(true)
       setError(null)
       try {
-        const data = await listPayouts(tenant, after, limit)
+        // Fetch one extra row so Next is only enabled when another page exists.
+        const data = await listPayouts(tenant, after, limit + 1)
         if (req !== reqRef.current) return
-        setItems(data)
+        setItems(data.slice(0, limit))
+        setHasMore(data.length > limit)
       } catch (err: unknown) {
         if (req !== reqRef.current) return
         setError(err instanceof Error ? err.message : 'Could not load payouts')
@@ -51,6 +54,7 @@ export function PayoutsPanel({ tenant }: { tenant: TenantId }) {
 
   useEffect(() => {
     setItems([])
+    setHasMore(false)
     void load(false)
   }, [load])
 
@@ -69,7 +73,7 @@ export function PayoutsPanel({ tenant }: { tenant: TenantId }) {
   }
 
   function nextPage() {
-    if (loading || items.length < limit) return
+    if (loading || !hasMore) return
     const last = items[items.length - 1]
     if (!last) return
     setCursorStack((stack) => [...stack, last.id])
@@ -80,7 +84,6 @@ export function PayoutsPanel({ tenant }: { tenant: TenantId }) {
     setCursorStack((stack) => (stack.length > 1 ? stack.slice(0, -1) : stack))
   }
 
-  const hasMore = items.length === limit
   const showEmpty = !loading && !error && items.length === 0
   const tableDim = loading && items.length > 0
   const busy = loading || refreshing

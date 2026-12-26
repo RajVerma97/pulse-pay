@@ -10,9 +10,15 @@ import {
   WifiOff,
   Zap,
 } from 'lucide-react'
-import { getAnalytics, getMockMode, getTotalBalance, setMockMode } from './api'
+import {
+  getAnalytics,
+  getHealth,
+  getMockMode,
+  getTotalBalance,
+  setMockMode,
+} from './api'
 import { cx, formatClock, formatMoney } from './format'
-import type { AnalyticsSummary, MockMode, TenantId } from './types'
+import type { AnalyticsSummary, HealthResponse, MockMode, TenantId } from './types'
 import {
   DEFAULT_TENANT,
   MOCK_MODE_LABELS,
@@ -61,6 +67,28 @@ export default function App() {
     }, 2000)
     return () => window.clearInterval(id)
   }, [refreshBalance])
+
+  // ----- API + datastore readiness (raw /health) -----
+  const [health, setHealth] = useState<HealthResponse | null>(null)
+  const [healthChecked, setHealthChecked] = useState(false)
+
+  const refreshHealth = useCallback(async () => {
+    try {
+      setHealth(await getHealth())
+    } catch {
+      setHealth(null)
+    } finally {
+      setHealthChecked(true)
+    }
+  }, [])
+
+  useEffect(() => {
+    void refreshHealth()
+    const id = window.setInterval(() => {
+      void refreshHealth()
+    }, 5000)
+    return () => window.clearInterval(id)
+  }, [refreshHealth])
 
   // ----- Tenant analytics (cached server-side) -----
   const [analytics, setAnalytics] = useState<AnalyticsSummary | null>(null)
@@ -208,6 +236,28 @@ export default function App() {
     return () => observer.disconnect()
   }, [])
 
+  const healthOk = health?.status === 'ok'
+  const healthTitle = !healthChecked
+    ? 'Checking API…'
+    : health === null
+      ? 'API unreachable'
+      : healthOk
+        ? 'API connected'
+        : 'API degraded'
+  const healthDot = !healthChecked
+    ? 'status-dot--idle'
+    : healthOk
+      ? 'status-dot--ok'
+      : 'status-dot--bad'
+  const serviceDot = (value: HealthResponse['postgres'] | undefined) =>
+    value === 'ok'
+      ? 'status-dot--ok'
+      : value === 'down'
+        ? 'status-dot--bad'
+        : 'status-dot--idle'
+  const serviceText = (value: HealthResponse['postgres'] | undefined) =>
+    value === 'ok' ? 'text-success' : value === 'down' ? 'text-danger' : 'muted'
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -243,21 +293,33 @@ export default function App() {
 
         <div className="sidebar__spacer" />
 
-        <div className="status-card">
+        <div
+          className="status-card"
+          title={health ? `Health status: ${health.status}` : undefined}
+        >
           <div className="status-card__row">
-            <span
-              className={cx(
-                'status-dot',
-                balanceOnline ? 'status-dot--ok' : 'status-dot--bad',
-              )}
-            />
-            <span className="status-card__title">
-              {balanceOnline ? 'API connected' : 'API unreachable'}
+            <span className={cx('status-dot', healthDot)} />
+            <span className="status-card__title">{healthTitle}</span>
+          </div>
+          <div className="status-card__services">
+            <span className="status-card__service">
+              <span className={cx('status-dot', serviceDot(health?.postgres))} />
+              Postgres
+              <strong className={serviceText(health?.postgres)}>
+                {health?.postgres ?? '—'}
+              </strong>
+            </span>
+            <span className="status-card__service">
+              <span className={cx('status-dot', serviceDot(health?.redis))} />
+              Redis
+              <strong className={serviceText(health?.redis)}>
+                {health?.redis ?? '—'}
+              </strong>
             </span>
           </div>
           <div className="status-card__meta">
             <span className="mono">/api → api:8080</span>
-            <span>Balance polled every 2s</span>
+            <span>Health polled every 5s</span>
           </div>
         </div>
 

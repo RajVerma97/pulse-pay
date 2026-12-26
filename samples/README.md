@@ -170,7 +170,8 @@ worker's 5,000-row chunk boundary.
   pagination and status filters to inspect the history either way.
 - If you want a deliberately deep pending backlog for the slow-vs-healthy
   stress test, run the stress lab from a clean state and avoid combining it
-  with an existing backlog.
+  with an existing backlog. The stress lab warns when pending events already
+  exist and restores each tenant's previous mock mode after the burst.
 - Run `./scripts/reset-dev.sh` afterwards to clear the backlog.
 
 ## Regenerating files

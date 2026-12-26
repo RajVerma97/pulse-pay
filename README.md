@@ -54,9 +54,11 @@ proxies `/api/*` to `api:8080`, keeping the browser same-origin.
      conserved.
   2. **100 simultaneous analytics refreshes** — reports wall time,
      p50/p95/p99/max latency and a latency histogram.
-  3. **Webhook burst (slow vs healthy tenant)** — switches one tenant to 10s
-     delay and the other to 200 OK, uploads batches to both, and compares
-     deliveries, pending events, attempts and latency in real time.
+  3. **Webhook burst (slow vs healthy tenant)** — warns if either tenant
+     already has pending events, temporarily switches one tenant to 10s delay
+     and the other to 200 OK, uploads batches to both, and compares deliveries,
+     pending events, attempts and latency in real time. The tenants' previous
+     mock modes are restored when the run finishes or is stopped.
 
   UI stress actions issue requests with browser `Promise.all`, so browser
   per-origin connection limits apply; `./scripts/verify.sh` is the true

@@ -3,6 +3,7 @@ import type {
   BalanceResponse,
   BatchProgress,
   DeliveryStatus,
+  HealthResponse,
   MockMode,
   PayoutItem,
   TenantId,
@@ -58,6 +59,34 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export function getTotalBalance(): Promise<BalanceResponse> {
   return request<BalanceResponse>('/balance/total', { cache: 'no-store' })
+}
+
+// /health returns raw JSON (not the standard envelope) and uses 503 when
+// Postgres or Redis is down, so parse it without the envelope helper.
+export async function getHealth(): Promise<HealthResponse> {
+  let res: Response
+  try {
+    res = await fetch(`${API_BASE}/health`, { cache: 'no-store' })
+  } catch {
+    throw new ApiError('Network error — is the API reachable?', 0, 'NETWORK')
+  }
+
+  let body: unknown
+  try {
+    body = await res.json()
+  } catch {
+    throw new ApiError(`Health check failed with status ${res.status}`, res.status, 'HEALTH')
+  }
+  if (
+    typeof body !== 'object' ||
+    body === null ||
+    typeof (body as Partial<HealthResponse>).status !== 'string' ||
+    typeof (body as Partial<HealthResponse>).postgres !== 'string' ||
+    typeof (body as Partial<HealthResponse>).redis !== 'string'
+  ) {
+    throw new ApiError(`Health check failed with status ${res.status}`, res.status, 'HEALTH')
+  }
+  return body as HealthResponse
 }
 
 export function getAnalytics(

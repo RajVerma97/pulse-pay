@@ -36,15 +36,18 @@ same-origin.
 - `src/api.ts` parses the standard response envelope into typed responses and
   throws `ApiError` with HTTP status/code; raw endpoints (`/health`, error CSV,
   `/metrics`, mock receiver) are handled outside that parser.
-- Live views poll stateless APIs: balance every 2s, analytics every 10s,
-  webhook events every 2s while visible, and payouts every 3s. Overview
-  **Refresh** calls `/analytics?refresh=1` to bypass Redis. Mock receiver modes
-  are fetched on load and resynced every 10s, so API restarts do not leave
-  stale mode selections in the UI.
+- Live views poll stateless APIs: balance every 2s, readiness (`GET /health`)
+  every 5s, analytics every 10s, webhook events every 2s while visible, and
+  payouts every 3s. The sidebar shows the raw `/health` API, Postgres and Redis
+  states. Overview **Refresh** calls `/analytics?refresh=1` to bypass Redis.
+  Mock receiver modes are fetched on load and resynced every 10s, so API
+  restarts do not leave stale mode selections in the UI.
 - Payout and webhook tables use keyset cursor pagination (`after`, `limit`).
-  Webhook status filtering is server-side, and its tab counts intentionally
-  cover only the latest 100 events. Superseded failed events are labelled and
-  cannot be replayed from the console; the API enforces the same rule.
+  Each page request fetches `limit + 1` rows to detect whether a next page
+  exists without opening an empty page on exact page-size counts. Webhook
+  status filtering is server-side, and its tab counts intentionally cover only
+  the latest 100 events. Superseded failed events are labelled and cannot be
+  replayed from the console; the API enforces the same rule.
 - Upload validation mirrors backend constraints before submission: `.csv`
   extension, non-empty file, 100 MB limit, required header (BOM/whitespace
   tolerant) and row count. The API caps the multipart request at 100 MB and
@@ -53,7 +56,9 @@ same-origin.
 - The stress lab uses browser `Promise.all`; browser per-origin connection
   limits mean UI stress runs are not true OS-level concurrency tests.
   `scripts/verify.sh` covers full concurrent transfers and worker-kill
-  recovery.
+  recovery. The webhook burst warns when either tenant has pending events and
+  restores the previous mock modes in a `finally` block, even if the run fails
+  or is stopped.
 
 ## If the worker is force-killed
 - **Ingestion** resumes from the last committed chunk.

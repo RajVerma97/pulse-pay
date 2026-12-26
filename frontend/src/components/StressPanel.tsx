@@ -351,6 +351,7 @@ export function StressPanel({
   const [burstRunning, setBurstRunning] = useState(false)
   const [burstStage, setBurstStage] = useState('')
   const [burstError, setBurstError] = useState<string | null>(null)
+  const [burstWarning, setBurstWarning] = useState<string | null>(null)
   const [burstResult, setBurstResult] = useState<BurstResult | null>(null)
   const burstCancelRef = useRef(false)
 
@@ -363,17 +364,47 @@ export function StressPanel({
     setBurstRunning(true)
     setBurstResult(null)
     setBurstError(null)
-    setBurstStage('Configuring mock endpoint modes…')
+    setBurstWarning(null)
+    setBurstStage('Checking for an existing webhook backlog…')
     burstCancelRef.current = false
 
     const runId = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
     const prefixFor = (t: TenantId) => `burst-${runId}-${t}-`
+    const modePlan: Array<{ tenant: TenantId; target: MockMode; previous: MockMode }> = [
+      { tenant: slowTenant, target: 'delay', previous: mockModes[slowTenant] },
+      { tenant: healthyTenant, target: 'ok', previous: mockModes[healthyTenant] },
+    ]
+    const touched: Array<{ tenant: TenantId; previous: MockMode }> = []
 
     try {
-      await Promise.all([
-        updateMockMode(slowTenant, 'delay', { silent: true }),
-        updateMockMode(healthyTenant, 'ok', { silent: true }),
-      ])
+      const pendingChecks = await Promise.all(
+        modePlan.map(({ tenant: target }) =>
+          listWebhookEvents(target, { status: 'PENDING', limit: 1 }),
+        ),
+      )
+      const backlog = modePlan
+        .filter((_, index) => pendingChecks[index].length > 0)
+        .map(({ tenant: target }) => target)
+      if (backlog.length > 0) {
+        const names = backlog.map(tenantName).join(' and ')
+        setBurstWarning(
+          `Pending webhook backlog on ${names} — older events may delay this burst. Wait for it to drain or run ./scripts/reset-dev.sh first.`,
+        )
+        pushToast(
+          `Webhook backlog detected on ${names} — burst timings may be skewed`,
+          'info',
+        )
+      }
+
+      setBurstStage('Configuring mock endpoint modes…')
+      const modeResults = await Promise.allSettled(
+        modePlan.map(async (entry) => {
+          await updateMockMode(entry.tenant, entry.target, { silent: true })
+          touched.push({ tenant: entry.tenant, previous: entry.previous })
+        }),
+      )
+      const failedMode = modeResults.find((result) => result.status === 'rejected')
+      if (failedMode?.status === 'rejected') throw failedMode.reason
       pushToast(
         `Modes set — ${tenantName(slowTenant)} → 10s delay, ${tenantName(healthyTenant)} → 200 OK`,
         'success',
@@ -471,6 +502,35 @@ export function StressPanel({
       setBurstError(message)
       pushToast(`Webhook burst failed: ${message}`, 'error')
     } finally {
+      if (touched.length > 0) {
+        setBurstStage('Restoring mock endpoint modes…')
+        const restoreResults = await Promise.allSettled(
+          touched.map(({ tenant: target, previous }) =>
+            updateMockMode(target, previous, { silent: true }),
+          ),
+        )
+        const failures = touched.filter(
+          (_, index) => restoreResults[index].status === 'rejected',
+        )
+        if (failures.length > 0) {
+          pushToast(
+            `Could not restore mock mode for ${failures
+              .map(({ tenant: target }) => tenantName(target))
+              .join(' and ')}`,
+            'error',
+          )
+        } else {
+          pushToast(
+            `Mock modes restored — ${touched
+              .map(
+                ({ tenant: target, previous }) =>
+                  `${tenantName(target)} → ${MOCK_MODE_LABELS[previous]}`,
+              )
+              .join(', ')}`,
+            'info',
+          )
+        }
+      }
       setBurstRunning(false)
       setBurstStage('')
     }
@@ -779,7 +839,8 @@ export function StressPanel({
               <h3>Webhook burst: slow vs healthy</h3>
               <p>
                 Sends payout rows to both tenants at once. The slow tenant is switched to
-                a 10s delay; the healthy tenant answers 200 OK.
+                a 10s delay; the healthy tenant answers 200 OK. Previous modes are
+                restored when the run ends.
               </p>
             </div>
           </div>
@@ -875,6 +936,13 @@ export function StressPanel({
             <div className="stress-progress">
               <Spinner size={12} />
               <span className="mono">{burstStage}</span>
+            </div>
+          ) : null}
+
+          {burstWarning ? (
+            <div className="inline-warn" role="status">
+              <TriangleAlert size={13} />
+              <span>{burstWarning}</span>
             </div>
           ) : null}
 
