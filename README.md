@@ -131,9 +131,30 @@ cd frontend
 npm install
 npm run dev        # http://localhost:5173, proxies /api -> localhost:8080
 npm run build      # tsc --noEmit && vite build
+npm run typecheck  # tsc --noEmit
 npm run lint       # ESLint
 npm test           # Vitest unit tests
+npm run preview    # serve the production build locally
 ```
+
+### Backend local development
+
+Go 1.27+ is required for host-side builds and tests (the Compose images use
+`golang:1.27-alpine`). The API applies the embedded goose migrations
+automatically at startup, so no manual migration step is needed.
+
+```bash
+cd backend
+go test ./...
+go vet ./...
+go build ./...
+```
+
+Manual migration and CSV targets live in
+[`backend/makefile`](./backend/makefile) (`migrate-up`, `migrate-down`,
+`migrate-status`, `migrate-new name=<name>`, `generate-csv`). They use the
+`goose` CLI against the Postgres host port (`54322`), so install `goose` if
+you want to run them.
 
 ## Prometheus metrics
 
@@ -180,6 +201,22 @@ Ready-to-upload files for exercising the console end to end:
 See [`samples/README.md`](./samples/README.md) for exact expected results,
 timings and a step-by-step walkthrough.
 
+## Generating large test data
+
+[`backend/cmd/generate-payouts`](./backend/cmd/generate-payouts/main.go)
+prints a 500,000-row payout CSV to stdout, mixing valid rows with deliberate
+edge cases (malformed amounts/dates, duplicate refs, stale timestamps) and
+recipients `alice`, `bob`, `shopkart`. With Go 1.27+ installed:
+
+```bash
+cd backend
+go run ./cmd/generate-payouts > ../payouts.csv
+# or: make generate-csv   (writes ../payouts.csv)
+```
+
+`payouts.csv` is gitignored. Start the stack, then upload the file through the
+console or the API.
+
 ## Resetting dev data
 
 To wipe all payouts, batches, transfers, webhook events, idempotency keys and
@@ -201,9 +238,12 @@ With the stack running and otherwise idle:
 
 ```bash
 ./scripts/verify.sh
+# or point it at another base URL:
+API=http://localhost:3000/api ./scripts/verify.sh
 ```
 
-It exercises idempotency, 50 opposing transfers, stale-row handling, killing
+It needs `docker compose`, `curl` and standard shell tools. It exercises
+idempotency, 50 opposing transfers, stale-row handling, killing
 the worker mid-ingestion and mid-settlement, and slow-vs-healthy tenant webhook
 isolation. Note that it moves test money and generates a large webhook
 backlog (50,000 payouts × 2 events); the script waits for that backlog to
@@ -212,14 +252,18 @@ drain before the slow-vs-healthy tenant step.
 ## Project layout
 
 ```
-backend/          Go API, worker, migrations, payout/webhook/analytics packages
-frontend/         React + Vite + TypeScript operations console
-  src/api.ts      Typed API client (envelope parsing, ApiError)
-  src/components/ Overview, UploadPanel, PayoutsPanel, WebhooksPanel, StressPanel
-  nginx.conf      Static serving + /api reverse proxy
-samples/          Demo CSV files and step-by-step walkthrough
-scripts/          verify.sh backend checks, reset-dev.sh data reset
-docs/            Screenshots for the README
+backend/               Go API, worker, migrations, payout/webhook/analytics packages
+  cmd/api              HTTP API entrypoint
+  cmd/worker           ingestion, settlement and webhook worker entrypoint
+  cmd/generate-payouts 500,000-row payout CSV generator
+  makefile             goose migration and CSV generation targets
+frontend/              React + Vite + TypeScript operations console
+  src/api.ts           Typed API client (envelope parsing, ApiError)
+  src/components/      Overview, UploadPanel, PayoutsPanel, WebhooksPanel, StressPanel
+  nginx.conf           Static serving + /api reverse proxy
+samples/               Demo CSV files and step-by-step walkthrough
+scripts/               verify.sh backend checks, reset-dev.sh data reset
+docs/                  Screenshots for the README
 docker-compose.yml
 architecture.md
 ```
