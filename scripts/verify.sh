@@ -85,6 +85,9 @@ check "two events per payout" \
 check "no negative balances" "$(sql "SELECT COUNT(*) FROM accounts WHERE balance_cents < 0")" 0
 check "total balance unchanged" "$(total)" "$before"
 
+# Let the 50,000-payout backlog finish delivering before the isolation test.
+wait_for "SELECT COUNT(*) FROM webhook_events WHERE payout_id IN (SELECT id $mine) AND status <> 'DELIVERED'" 0
+
 # 6. A slow tenant must not delay a healthy one
 mode foodfast delay
 mode shopkart ok
