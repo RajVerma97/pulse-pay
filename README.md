@@ -30,8 +30,33 @@ docker compose up --build
 | `postgres` | internal `postgres:5432` (host `54322`) | Source of truth |
 | `redis` | internal `redis:6379` (host `63799`) | Analytics cache |
 
-Seeded tenants: **FoodFast** (`foodfast`) and **ShopKart** (`shopkart`).
-Seeded accounts: `foodfast`, `shopkart`, `alice`, `bob`, `platform_fee_escrow`.
+## Seeded data
+
+Accounts double as tenants (who upload batches) and recipients (who receive
+payouts). All balances are stored in cents.
+
+| Account | Role | Seeded balance |
+| --- | --- | --- |
+| `foodfast` | Tenant **FoodFast** / payout sender | $500,000.00 |
+| `shopkart` | Tenant **ShopKart** / payout sender | $800,000.00 |
+| `alice` | Demo recipient | $100,000.00 |
+| `bob` | Demo recipient | $100,000.00 |
+| `platform_fee_escrow` | 1% fee escrow | $0.00 |
+
+- Both tenants have a seeded webhook endpoint pointing at the built-in mock
+  receiver (`http://api:8080/mock-webhook/<tenantId>`).
+- `alice` and `bob` are the recipients used by the sample CSV files; the
+  samples also include `ghost` (unknown recipient) and `foodfast` /
+  `platform_fee_escrow` (self / escrow recipients) to demonstrate failure
+  cases.
+- Settlement debits the tenant by the payout amount, credits the recipient
+  with `amount - fee` (1% of the amount, rounded down) and credits the fee to
+  `platform_fee_escrow`. A payout fails at settlement with `invalid_recipient`
+  (unknown, self, or escrow recipient) or `insufficient_balance` (underfunded
+  tenant).
+- The seeded total is **$1,500,000.00** — the **Total System Balance** shown
+  in the console. `POST /transfers` moves funds between any two accounts, and
+  `./scripts/reset-dev.sh` restores these balances.
 
 ## Screenshots
 
